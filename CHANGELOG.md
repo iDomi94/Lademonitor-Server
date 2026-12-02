@@ -6,6 +6,11 @@ auch in der App sichtbar – auf den Versions-Badge im Header klicken.
 Format angelehnt an [Keep a Changelog](https://keepachangelog.com/), Versionen
 folgen [Semantic Versioning](https://semver.org/).
 
+## [0.59.0] — 2026-12-02
+
+### Added
+- Datenqualitäts-Karte (`data_quality.py`, `routers/data_quality.py`, Seite `/data-quality`, Kachel in den Einstellungen): fünf Prüfungen (Verbrauch fehlt, unplausible Werte, mögliche Dubletten, hängende offene Vorgänge der Quellen, fehlende Stammdaten), „Als geprüft markieren“ je Prüfung (`data_quality_reviews`), Dubletten zusammenführen mit Rückgängig (`data_quality_merges`, neue ID beim Wiederherstellen), offenen Vorgang einer Quelle bzw. HA-Startmeldung verwerfen. Neue Tabellen entstehen per `create_all()`.
+
 ## [0.58.0] — 2026-11-28
 
 ### Added

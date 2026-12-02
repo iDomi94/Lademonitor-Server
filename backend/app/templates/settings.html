@@ -187,6 +187,11 @@
     <span><strong>{{ t('settings.subpages.api.title') }}</strong>
       <small>{{ t('settings.subpages.api.desc') }}</small></span>
   </a>
+  <a class="subpage" href="data-quality">
+    <span class="ic">🩺</span>
+    <span><strong>{{ t('settings.subpages.quality.title') }}</strong>
+      <small>{{ t('settings.subpages.quality.desc') }}</small></span>
+  </a>
   {# Der SMTP-Zugang gilt fuer die ganze Installation, nicht pro Nutzer -
      deshalb nur fuer Admins. #}
   {% if user.is_admin %}
