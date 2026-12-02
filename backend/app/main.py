@@ -40,6 +40,7 @@ from .routers import (
     backup,
     bmw_cardata,
     combustion_vehicle,
+    data_quality,
     email,
     geocoding,
     importer,
@@ -251,6 +252,7 @@ app.include_router(vw_data_act.router, dependencies=[Depends(get_current_user)])
 app.include_router(renault.router, dependencies=[Depends(get_current_user)])
 app.include_router(weather.router, dependencies=[Depends(get_current_user)])
 app.include_router(tires.router, dependencies=[Depends(get_current_user)])
+app.include_router(data_quality.router, dependencies=[Depends(get_current_user)])
 # email.router prueft pro Endpunkt selbst auf Admin (require_admin), braucht
 # hier also nur die allgemeine Anmeldepflicht wie die uebrigen Router.
 app.include_router(email.router, dependencies=[Depends(get_current_user)])
@@ -261,6 +263,9 @@ templates = Jinja2Templates(directory="app/templates")
 # aufzunehmen - liest die aktuell aktive Sprache aus einer ContextVar
 # (siehe i18n/__init__.py::set_current_language, wird unten pro Request gesetzt).
 templates.env.globals["t"] = translate
+# Texte einer ganzen Seite fuer deren JS (z.B. die Datenqualitaets-Karte, die
+# ihre Saetze aus den strukturierten Funden selbst baut).
+templates.env.globals["translations_for"] = translations_for
 
 
 def _resolve_language(request: Request, user: models.User | None) -> str:
@@ -409,6 +414,11 @@ def _api_debug_initial_source(request: Request, db: Session) -> str:
         if active:
             return name
     return _API_DEBUG_CONFIGS[0][0]
+
+
+@app.get("/data-quality", response_class=HTMLResponse)
+def data_quality_page(request: Request, db: Session = Depends(get_db)):
+    return _page(request, db, "settings_quality.html")
 
 
 @app.get("/email", response_class=HTMLResponse)

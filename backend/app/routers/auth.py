@@ -95,6 +95,12 @@ def _purge_owned_data(db: Session, user_id: str) -> None:
     db.query(models.IdempotencyKey).filter(
         models.IdempotencyKey.user_id == user_id
     ).delete(synchronize_session=False)
+    db.query(models.DataQualityReview).filter(
+        models.DataQualityReview.user_id == user_id
+    ).delete(synchronize_session=False)
+    db.query(models.DataQualityMerge).filter(
+        models.DataQualityMerge.user_id == user_id
+    ).delete(synchronize_session=False)
     db.query(models.ChargingLocation).filter(
         models.ChargingLocation.user_id == user_id
     ).delete(synchronize_session=False)
