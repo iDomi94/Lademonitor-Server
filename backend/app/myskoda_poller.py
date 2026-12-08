@@ -21,6 +21,7 @@ dieselbe braucht. Hier bleibt, was nur MyŠkoda betrifft: Abruf,
 Kontingent, Abfrageintervall und das Debug-Protokoll.
 """
 
+import math
 import json
 import logging
 from datetime import datetime, timedelta
@@ -50,7 +51,10 @@ logger = logging.getLogger(__name__)
 #: Wie oft der Scheduler nachsieht, ob ein Fahrzeug faellig ist. Deutlich
 #: feiner als beim WebDAV-Backup (15 min), weil das aktive Intervall waehrend
 #: eines Ladevorgangs bei wenigen Minuten liegt.
-SCHEDULER_INTERVAL_SECONDS = 60
+# 15 s statt 60 s seit 0.60.0: bei Intervallen ab 1 Minute wuerde ein Takt von
+# einer Minute jeden Abruf um bis zu eine Minute verspaeten. Faellig ist ein
+# Fahrzeug weiterhin nur ueber next_poll_at, der Takt kostet keine Anfragen.
+SCHEDULER_INTERVAL_SECONDS = 15
 
 #: Zeilen pro Fahrzeug, danach werden die aeltesten geloescht.
 LOG_MAX_ENTRIES = 500
@@ -58,6 +62,10 @@ LOG_MAX_ENTRIES = 500
 #: So viele Anfragen des Stundenkontingents bleiben unangetastet, damit eine
 #: manuelle Abfrage oder ein paralleler Client nicht ins Leere laeuft.
 RATE_LIMIT_RESERVE = 2
+# Kontingent, wenn noch keine Antwort ein `RateLimit-Limit` geliefert hat.
+DEFAULT_RATE_LIMIT = 50
+# Untergrenze fuer beide Intervalle (Schema: ge=1).
+MIN_POLL_INTERVAL_MINUTES = 1.0
 
 #: Ein abgelehnter Key wird nicht im Minutentakt erneut probiert - er wird erst
 #: wieder gueltig, wenn jemand in der MyŠkoda-App einen neuen erzeugt.
@@ -189,6 +197,35 @@ def _schedule_next(config: models.MySkodaConfig, *, active: bool) -> None:
         next_at = config.rate_limit_resets_at + timedelta(seconds=5)
 
     config.next_poll_at = next_at
+
+
+def max_rate_interval(db: Session, config: models.MySkodaConfig) -> tuple[int, int, float]:
+    """(Kontingent, Fahrzeuge mit demselben Key, kuerzestes Intervall in Minuten)
+    fuer den Knopf "Maximale Abrufe" (v0.60.0).
+
+    Das Kontingent kommt aus dem letzten `RateLimit-Limit`-Header, ohne einen
+    solchen `DEFAULT_RATE_LIMIT` (beobachtet seit Dezember 2026; die Doku nennt
+    noch 20). Davon bleibt `RATE_LIMIT_RESERVE` fuer "Jetzt abfragen" uebrig,
+    der Rest teilt sich auf alle eingeschalteten Fahrzeuge desselben Nutzers mit
+    demselben API-Key. Gerundet wird auf die naechste Viertelminute NACH OBEN,
+    damit das Intervall das Kontingent nie ueberzieht (50 -> 48/h -> 1,25 min).
+    """
+    limit = config.rate_limit_limit or DEFAULT_RATE_LIMIT
+    shared = 1
+    if config.api_key:
+        others = (
+            db.query(models.MySkodaConfig)
+            .filter(
+                models.MySkodaConfig.user_id == config.user_id,
+                models.MySkodaConfig.id != config.id,
+                models.MySkodaConfig.enabled == True,  # noqa: E712
+            )
+            .all()
+        )
+        shared += sum(1 for other in others if other.api_key == config.api_key)
+    per_vehicle = max(1.0, (limit - RATE_LIMIT_RESERVE) / shared)
+    minutes = math.ceil(60 / per_vehicle * 4) / 4
+    return limit, shared, max(MIN_POLL_INTERVAL_MINUTES, minutes)
 
 
 SOURCE = DetectionSource(

@@ -174,6 +174,17 @@
 </div>
 <div class="session-cards" id="session-card-list" style="display:none"></div>
 
+<!-- Ladekurve eines Vorgangs (static/curve.js, charge_curve.py). -->
+<div class="modal" id="curve-modal" onclick="event.target === this && closeCurve()">
+  <div class="box wide">
+    <div class="mtop">
+      <h3 id="curve-modal-title">{{ t('curve.title') }}</h3>
+      <button class="close" type="button" onclick="closeCurve()">✕</button>
+    </div>
+    <div class="mbody" id="curve-modal-body"></div>
+  </div>
+</div>
+
 <script>
 let vehicles = [];
 let providers = [];
@@ -215,7 +226,44 @@ const T = {
   submitNew: {{ t('sessions.form.submit_new')|tojson }},
   submitEdit: {{ t('sessions.form.submit_edit')|tojson }},
   metaLine: {{ t('sessions.form.meta_line')|tojson }},
+  curve: {{ t('curve.title')|tojson }},
 };
+const CURVE_T = {
+  power: {{ t('curve.power')|tojson }},
+  soc: {{ t('curve.soc')|tojson }},
+  minutes: {{ t('curve.minutes')|tojson }},
+  chartLabel: {{ t('curve.chart_label')|tojson }},
+  peak: {{ t('curve.peak')|tojson }},
+  avg: {{ t('curve.avg')|tojson }},
+  points: {{ t('curve.points')|tojson }},
+  sparse: {{ t('curve.sparse')|tojson }},
+  asTable: {{ t('curve.as_table')|tojson }},
+  colTime: {{ t('curve.col.time')|tojson }},
+  loadError: {{ t('curve.load_error')|tojson }},
+  modeLabel: {{ t('curve.mode_label')|tojson }},
+  modeTime: {{ t('curve.mode_time')|tojson }},
+  modeSoc: {{ t('curve.mode_soc')|tojson }},
+  socChartLabel: {{ t('curve.soc_chart_label')|tojson }},
+  socTooFew: {{ t('curve.soc_too_few')|tojson }},
+  sources: {
+    home_assistant: 'Home Assistant', myskoda: 'MyŠkoda', vwda: {{ t('curve.source.vwda')|tojson }},
+    renault: 'Renault',
+  },
+};
+
+async function openCurve(id) {
+  const body = document.getElementById('curve-modal-body');
+  const s = allSessions.find(x => x.id === id);
+  const v = s ? sessionView(s) : null;
+  document.getElementById('curve-modal-title').textContent =
+    T.curve + (v ? ` · ${v.date}${s.charging_type ? ' · ' + s.charging_type : ''}` : '');
+  body.innerHTML = '';
+  document.getElementById('curve-modal').classList.add('open');
+  const res = await fetch(`api/sessions/${encodeURIComponent(id)}/curve`);
+  if (!res.ok) { body.textContent = CURVE_T.loadError; return; }
+  renderChargeCurve(body, await res.json(), CURVE_T);
+}
+function closeCurve() { document.getElementById('curve-modal').classList.remove('open'); }
 
 async function loadDropdowns() {
   vehicles = await (await fetch('api/vehicles')).json();
@@ -363,8 +411,10 @@ function sessionRowHtml(s) {
     <td>${v.odometer ?? '–'}</td>
     <td>${consumptionCell(s.consumption_kwh_per_100km, s.consumption_method)}${breakdownLine(s)}</td>
     <td>${badgeFor(s.source)}</td>
-    <td class="col-actions">${editDeleteButtons(
-      `startEdit('${s.id}')`, `deleteSession('${s.id}')`, T.edit, T.del)}</td>
+    <td class="col-actions"><div class="row-actions">${s.curve_point_count
+      ? iconButton(ICON_CURVE, T.curve, `openCurve('${s.id}')`, 'curve') : ''}${
+      iconButton(ICON_EDIT, T.edit, `startEdit('${s.id}')`, 'edit')}${
+      iconButton(ICON_DELETE, T.del, `deleteSession('${s.id}')`, 'danger')}</div></td>
   </tr>`;
 }
 
@@ -406,6 +456,8 @@ function sessionCardHtml(s) {
       ${v.feeShare ? `<span class="smeta" title="${T.feeShareTooltip}">${v.feeShare}</span>` : ''}
       ${v.solarShare ? `<span class="smeta" title="${T.solarShareTooltip}">${v.solarShare}</span>` : ''}
       <div class="sactions">
+        ${s.curve_point_count ? `<button type="button" title="${T.curve}" aria-label="${T.curve}"
+                onclick="event.stopPropagation(); openCurve('${s.id}')">${ICON_CURVE}</button>` : ''}
         <button type="button" title="${T.del}" aria-label="${T.del}"
                 onclick="event.stopPropagation(); deleteSession('${s.id}')">${ICON_DELETE}</button>
       </div>

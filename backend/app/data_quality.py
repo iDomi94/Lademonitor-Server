@@ -44,7 +44,7 @@ from sqlalchemy import DateTime
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Session
 
-from . import charge_detection, models
+from . import charge_curve, charge_detection, models
 from .consumption import compute_vehicle_consumptions
 from .session_merge import START_WINDOW, OVERLAP_TOLERANCE, _matches, merge_into
 from .sync import record_deletion
@@ -384,6 +384,10 @@ def merge_duplicates(db: Session, user_id: str, keep_id: str, drop_id: str) -> m
         keep.notes = f"{keep.notes}\n{drop.notes}" if keep.notes else drop.notes
     keep.updated_at = datetime.utcnow()
     db.add(undo)
+    # Die Ladekurve des geloeschten Vorgangs geht nicht verloren (die dichtere
+    # bleibt). Rueckgaengig holt sie nicht zurueck - sie bleibt am behaltenen.
+    charge_curve.move_curve(db, drop.id, keep.id)
+    db.flush()
     record_deletion(db, user_id, models.SyncEntityType.SESSION, drop.id)
     db.delete(drop)
     return undo

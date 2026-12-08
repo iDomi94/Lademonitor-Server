@@ -24,6 +24,9 @@
     '<path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/>' +
     '<path d="M6.5 7l1 12.5h9L17.5 7"/><path d="M10 11v5"/><path d="M14 11v5"/>');
 
+  // Ladekurve (Linie ueber Achsen)
+  window.ICON_CURVE = svg('<path d="M4 4v16h16"/><path d="M7 15l3-6 3 3 3-5 2 4"/>');
+
   /** Ein einzelner Icon-Knopf. `variant` steuert nur die Hover-Farbe. */
   window.iconButton = function (icon, label, onclick, variant) {
     return `<button type="button" class="icon-btn${variant ? ' ' + variant : ''}" ` +

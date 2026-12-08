@@ -769,6 +769,27 @@ class DataQualityReview(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class ChargingCurve(Base):
+    """Ladekurve eines Ladevorgangs: Leistung und Akkustand ueber die Zeit
+    (siehe charge_curve.py). Hoechstens eine je Vorgang, geht mit ihm.
+
+    `points` ist JSON `[[UTC-Epochsekunden, kW, SoC], ...]`. Nicht
+    verschluesselt: weder Ort noch Person, nur Leistung und Akkustand. Nicht im
+    Sync und nicht im Backup.
+    """
+    __tablename__ = "charging_curves"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
+    session_id: Mapped[str] = mapped_column(
+        ForeignKey("charging_sessions.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    # home_assistant | myskoda | vwda | renault
+    source: Mapped[str] = mapped_column(String)
+    points: Mapped[str] = mapped_column(Text)
+    point_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class DataQualityMerge(Base):
     """Rueckgaengig-Information fuer eine ueber die Datenqualitaets-Karte
     zusammengefuehrte Dublette.
@@ -1084,6 +1105,9 @@ class ChargeDetectionStateMixin:
     # Beim EINSTECKEN erfasst, nicht beim Ausstecken: da steht das Fahrzeug
     # sicher am Ladepunkt, waehrend es beim Ausstecken oft schon wieder faehrt
     open_in_saved_location: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Ladekurve des offenen Vorgangs, je Abruf ein Punkt (charge_curve.py,
+    # v0.60.0). JSON wie ChargingCurve.points.
+    open_curve: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Aufsummierte Zuwaechse des Energiezaehlers seit dem Einstecken und sein
     # zuletzt gesehener Rohwert (siehe charge_detection.py::_add_energy).
     open_energy_kwh: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -1137,8 +1161,9 @@ class MySkodaConfig(SourceHealthMixin, ChargeDetectionStateMixin, Base):
     # reicht nicht fuer durchgaengig enge Abfragen. Im Leerlauf selten, waehrend
     # eines laufenden Ladevorgangs haeufiger - Standard 20/5 Minuten ergibt
     # 3/h im Leerlauf und 12/h beim Laden, beides mit Reserve.
-    poll_interval_idle_minutes: Mapped[int] = mapped_column(Integer, default=20)
-    poll_interval_active_minutes: Mapped[int] = mapped_column(Integer, default=5)
+    # Seit 0.60.0 Kommazahl (ab 1 Minute, z. B. 1,25 bei 50 Abrufen je Stunde).
+    poll_interval_idle_minutes: Mapped[float] = mapped_column(Float, default=20)
+    poll_interval_active_minutes: Mapped[float] = mapped_column(Float, default=5)
 
     # --- Zustand des letzten Abrufs (nur lesend fuer die Web-UI) -------------
     last_poll_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

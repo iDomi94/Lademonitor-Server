@@ -78,6 +78,7 @@ backend/app/
   sync.py            - record_deletion(): Grabstein fuer eine geloeschte Zeile
   active_sessions.py - Laufende Ladevorgaenge ("laedt gerade") aus Pollern und HA
   data_quality.py    - Datenqualitaets-Karte (siehe Abschnitt "Datenqualitaet")
+  charge_curve.py    - Ladekurve je Vorgang und je Akkustand (siehe Abschnitt "Ladekurve")
   session_merge.py   - Mehrere Quellen je Fahrzeug: ergaenzen statt Dublette (siehe Abschnitt
                           "Mehrere Datenquellen je Fahrzeug")
   tires.py           - Reifensaetze, temperaturbereinigter Vergleich
@@ -3337,6 +3338,49 @@ noch, beginnt die Quelle beim naechsten Abruf neu. Beide Tabellen per
 `create_all()`, `_purge_owned_data()` loescht sie mit. Tests:
 `tests/test_data_quality.py`. **Offen:** nicht im Browser angesehen; die
 Apps zeigen die Karte nicht.
+
+## Ladekurve (`charge_curve.py`, `static/curve.js`, ab 2026-12-08, v0.60.0)
+
+Idee aus skoda-mate (nur die Idee), Wunsch des Nutzers 08.12.2026, "besonders
+bei DC, aber auch AC". Leistung und Akkustand ueber die Zeit, eine Zeile
+`ChargingCurve` je Vorgang (`points` JSON `[[UTC-Epoch, kW, SoC], ...]`,
+hoechstens 720 Punkte, dichtere auf gleich lange Fenster gemittelt). FK mit
+`ON DELETE CASCADE`, nicht verschluesselt, nicht im Sync, nicht im Backup.
+
+**Wege:** Home Assistant schickt die Kurve EINMAL mit dem Push am Ladeende
+(`AutoSessionPush.curve`, Lademonitor-HA 0.13.0 liest sie aus dem Recorder,
+waehrend des Ladens geht nichts zusaetzlich ueber die Leitung). Die Poller
+(MyŠkoda, VW-Datenportal, Renault) sammeln je Abruf einen Punkt in
+`open_curve` (ChargeDetectionStateMixin) und schreiben ihn in
+`charge_detection.create_session()`. BMW CarData hat nur Ladebloecke, keine
+Kurve. So dicht wie die Quelle: HA mit Wallbox-Sensor sekundengenau (AC), die
+Fahrzeug-Cloud eher alle paar Minuten - eine DC-Ladung hat dann wenige Punkte.
+`curve` ist bewusst `list[Any]`: `normalize()` verwirft Unbrauchbares still,
+eine kaputte Kurve darf den Push nie mit 422 verwerfen. Ein wiederholter Push
+reicht eine fehlende Kurve nach. Zwei Quellen fuer denselben Vorgang
+(`session_merge`): die Kurve mit mehr Punkten gewinnt.
+
+**Kurve nach Akkustand** (`GET /api/stats/charging-curve`, Dashboard): mittlere
+Leistung je 5 % SoC ueber alle Kurven, AC/DC getrennt, nur Punkte ab 0,5 kW; je
+Ladung zaehlt jede Stufe EINMAL (Mittel ihrer Punkte), sonst bestimmte eine
+dicht gemessene Heimladung das Bild; Stufe erst ab 2 Ladungen. Ohne
+Zeitraumfilter, nur Fahrzeug. Gezeichnet als Punktwolke (`points`: je Ladung und
+ganzem Prozent ein Punkt, hoechstens `MAX_PROFILE_POINTS`) mit den Stufenmitteln
+als Trendlinie - Wunsch des Nutzers 08.12.2026 statt Balken. Die Kurve je
+Vorgang hat einen Umschalter Zeit / Akkustand (Leistung je ganzem Prozent,
+`localStorage`). **Apps** (iOS 1.24.0, Android 1.16): dieselben zwei
+Ansichten in der Detailansicht und die Punktwolke im Dashboard, nur im
+Server-Modus, gesperrt unter 0.60.0 (`chargingCurve`/`CHARGING_CURVE`);
+die Leistung je Prozent der Einzelkurve rechnen sie wie `curve.js` nach.
+
+**MyŠkoda-Kontingent (im selben Schritt):** die API meldet seit Dezember 2026
+`RateLimit-Limit: 50` (Doku: 20). Intervalle sind seitdem Kommazahlen ab 1
+Minute (Spalten `DOUBLE PRECISION`), der Scheduler laeuft alle 15 s. Knopf
+"Maximale Abrufe" traegt `myskoda_poller.max_rate_interval()` ein: Limit (ohne
+Angabe 50) minus `RATE_LIMIT_RESERVE`, geteilt durch die eingeschalteten
+Fahrzeuge desselben Nutzers mit demselben Key, auf die Viertelminute
+aufgerundet (50 -> 1,25 min). Andere Programme mit demselben Key kennt der
+Server nicht - darauf weist der Hinweis am Knopf hin.
 
 ## Backup-Export/-Import (`routers/backup.py`)
 

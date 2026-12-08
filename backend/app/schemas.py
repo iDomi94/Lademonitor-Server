@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -908,6 +908,9 @@ class SessionOut(SessionBase):
     # (drive_breakdown.py), nur lesend. None ohne avg_speed_kmh/Temperatur
     # oder solange das Fahrzeug zu wenige solcher Fahrten hat.
     consumption_breakdown: ConsumptionBreakdownOut | None = None
+    # Anzahl Punkte der Ladekurve (charge_curve.py, v0.60.0), None ohne Kurve.
+    # Die Punkte selbst liefert GET /api/sessions/{id}/curve.
+    curve_point_count: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -959,6 +962,11 @@ class AutoSessionPush(BaseModel):
     soc_before_time: datetime | None = None
     detected_time: datetime | None = None
     start_time_measured: bool = False
+    # Ladekurve aus dem HA-Verlauf (v0.60.0, Lademonitor-HA 0.13.0): Punkte
+    # `{"t": <ISO mit Zone>, "power_kw": .., "soc": ..}`. Bewusst lose
+    # typisiert - charge_curve.normalize() verwirft Unbrauchbares still, eine
+    # kaputte Kurve darf den Push nie scheitern lassen.
+    curve: list[Any] | None = None
 
     @field_validator("soc_before", mode="before")
     @classmethod
@@ -1270,10 +1278,12 @@ class MySkodaConfigIn(BaseModel):
     # gesetzten Key nie im Klartext an, siehe has_api_key unten)
     api_key: str | None = None
     vin: str | None = None
-    # Das Kontingent von 20 Anfragen/Stunde pro API-Key setzt die sinnvolle
-    # Untergrenze - 3 Minuten waeren 20/h und damit schon ohne jede Reserve
-    poll_interval_idle_minutes: int = Field(default=20, ge=3, le=1440)
-    poll_interval_active_minutes: int = Field(default=5, ge=3, le=1440)
+    # Untergrenze 1 Minute (seit 0.60.0, vorher 3): das Kontingent liegt laut
+    # `RateLimit-Limit` inzwischen bei 50 Anfragen je Stunde statt 20. Kommazahl,
+    # damit 1,25 min (48/h) moeglich ist. Laeuft das Kontingent trotzdem leer,
+    # wartet der Poller bis zur Freigabe (myskoda_poller._schedule_next).
+    poll_interval_idle_minutes: float = Field(default=20, ge=1, le=1440)
+    poll_interval_active_minutes: float = Field(default=5, ge=1, le=1440)
     detect_missed_sessions: bool = True
     missed_session_min_soc_delta: int = Field(default=5, ge=1, le=100)
     # Ladebeginn auf den letzten Abruf davor zurueckdatieren (siehe
@@ -1295,8 +1305,8 @@ class MySkodaConfigOut(BaseModel):
     enabled: bool
     has_api_key: bool
     vin: str | None
-    poll_interval_idle_minutes: int
-    poll_interval_active_minutes: int
+    poll_interval_idle_minutes: float
+    poll_interval_active_minutes: float
     detect_missed_sessions: bool
     missed_session_min_soc_delta: int
     backdate_session_start: bool
@@ -1315,6 +1325,13 @@ class MySkodaConfigOut(BaseModel):
     rate_limit_limit: int | None
     rate_limit_remaining: int | None
     rate_limit_resets_at: datetime | None
+    # Kuerzestes Intervall, das das Kontingent dauerhaft traegt (Knopf
+    # "Maximale Abrufe", v0.60.0) - aus `RateLimit-Limit` (ohne Angabe 50),
+    # abzueglich der Reserve und geteilt durch die Fahrzeuge mit demselben
+    # API-Key. Andere Programme mit demselben Key kennt der Server nicht.
+    max_rate_interval_minutes: float = 1.25
+    quota_limit_assumed: int = 50
+    quota_shared_vehicles: int = 1
 
     # Laufender, noch nicht abgeschlossener Ladevorgang (None = keiner offen)
     open_start_time: datetime | None

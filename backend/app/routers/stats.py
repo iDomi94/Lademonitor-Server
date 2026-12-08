@@ -737,3 +737,18 @@ def stats_review(
         # Client den Monat beim Umschalten einfach mitschickt.
         month = None
     return build_review(db, user, period, year, month, vehicle_id)
+
+
+@router.get("/charging-curve")
+def stats_charging_curve(
+    vehicle_id: str | None = None,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """Mittlere Ladeleistung je 5 % Akkustand ueber alle Ladekurven, AC und DC
+    getrennt (charge_curve.soc_profile). Ohne Zeitraumfilter: die Kurve eines
+    Fahrzeugs aendert sich nicht mit dem Monat, und jede Ladung mehr macht sie
+    belastbarer."""
+    from ..charge_curve import soc_profile
+
+    return soc_profile(db, user.id, vehicle_id)

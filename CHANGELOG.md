@@ -6,6 +6,17 @@ auch in der App sichtbar – auf den Versions-Badge im Header klicken.
 Format angelehnt an [Keep a Changelog](https://keepachangelog.com/), Versionen
 folgen [Semantic Versioning](https://semver.org/).
 
+## [0.60.0] — 2026-12-08
+
+### Added
+- Ladekurve je Ladevorgang (`charge_curve.py`, Tabelle `charging_curves` per `create_all()`): HA-Push nimmt `curve` (Punkte `{t, power_kw, soc}`, lose geprüft, Unbrauchbares fällt still weg, höchstens 720 Punkte, dichtere werden gemittelt) an; MyŠkoda, VW-Datenportal und Renault sammeln je Abruf einen Punkt in `open_curve` und speichern ihn beim Anlegen. Zwei Quellen für denselben Vorgang: die Kurve mit mehr Punkten gewinnt. `GET /api/sessions/{id}/curve`, `SessionOut.curve_point_count`, Diagramm auf der Ladevorgänge-Seite (`static/curve.js`) mit Umschalter Zeit / Akkustand (Leistung je ganzem Prozent, Auswahl im Browser gemerkt).
+- `GET /api/stats/charging-curve`: mittlere Leistung je 5 % Akkustand, AC/DC getrennt, je Ladung und Stufe einmal gezählt, ab zwei Ladungen je Stufe; dazu `points` (je Ladung und ganzem Prozent ein Punkt, höchstens 4000). Dashboard-Abschnitt „Ladekurve nach Akkustand“ als Punktwolke mit Trendlinie.
+- MyŠkoda: Knopf „Maximale Abrufe“ (`MySkodaConfigOut.max_rate_interval_minutes`, aus `RateLimit-Limit`, ohne Angabe 50, minus Reserve, geteilt durch Fahrzeuge mit demselben Key).
+
+### Changed
+- MyŠkoda-Intervalle als Kommazahl ab 1 Minute (vorher ganze Minuten ab 3); Migration stellt die Spalten auf `DOUBLE PRECISION` um. Scheduler-Takt 15 s statt 60 s.
+- Datenqualität: beim Zusammenführen wandert die Ladekurve des gelöschten Vorgangs mit.
+
 ## [0.59.0] — 2026-12-02
 
 ### Added

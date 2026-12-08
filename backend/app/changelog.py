@@ -5,6 +5,16 @@ lesen direkt aus dieser Liste, kein separater Build-Schritt noetig."""
 
 CHANGELOG = [
     {
+        "version": "0.60.0",
+        "date": "2026-12-08",
+        "title": "Ladekurve und schnellere MyŠkoda-Abrufe",
+        "changes": [
+            "Neu: Ladekurve je Ladevorgang. In der Liste der Ladevorgänge öffnet das Kurven-Symbol ein Diagramm mit Ladeleistung und Akkustand über die Zeit, umschaltbar auf Leistung über dem Akkustand. Die Kurve kommt aus Home Assistant (ab Lademonitor-HA 0.13.0, Sensor „Ladeleistung“ im Blueprint, einmal am Ladeende aus dem Verlauf) oder aus den automatischen Abrufen von MyŠkoda, VW-Datenportal und Renault (ein Punkt je Abruf). BMW CarData liefert keine Kurve.",
+            "Neu im Dashboard: Ladekurve nach Akkustand. Eine Punktwolke aller Ladungen mit Trendlinie (Mittel je 5 % Akkustand), AC und DC getrennt. Damit siehst du, ab wann dein Auto beim Schnellladen drosselt, auch wenn eine einzelne Ladung nur wenige Messpunkte hat.",
+            "MyŠkoda: Die API erlaubt inzwischen 50 Abrufe je Stunde statt 20. Die Intervalle lassen sich deshalb ab 1 Minute einstellen, auch mit Komma (z. B. 1,25). Der neue Knopf „Maximale Abrufe“ trägt das kürzeste Intervall ein, das das Kontingent dauerhaft trägt. Das lohnt sich nur, wenn kein anderes Programm denselben API-Key nutzt.",
+        ],
+    },
+    {
         "version": "0.59.0",
         "date": "2026-12-02",
         "title": "Datenqualität",
