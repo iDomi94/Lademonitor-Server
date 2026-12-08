@@ -1,0 +1,189 @@
+{% extends "base.html" %}
+{% block content %}
+{# Unterseite der Einstellungen, eine Ebene unter der Basis wie /backup (siehe
+   dort). Die Saetze entstehen hier aus den strukturierten Funden von
+   GET /api/data-quality (data_quality.py) - die API setzt keine Sprache. #}
+<a class="backlink" href="settings">{{ t('nav.back_to_settings') }}</a>
+<h1>{{ t('quality.heading') }}</h1>
+<p style="color:var(--muted); font-size:0.9em; margin-top:0">{{ t('quality.description') }}</p>
+
+<div id="dq-summary" style="margin:0 0 16px; font-size:0.95em">{{ t('quality.loading') }}</div>
+<div id="dq-checks"></div>
+
+<div id="dq-merges-wrap" style="display:none">
+  <h2>{{ t('quality.merges.heading') }}</h2>
+  <p style="color:var(--muted); font-size:0.9em; margin-top:0">{{ t('quality.merges.description') }}</p>
+  <div id="dq-merges"></div>
+</div>
+
+<style>
+  .dq-list { list-style:none; padding:0; margin:8px 0; }
+  .dq-list > li { padding:8px 0; border-bottom:1px solid var(--border); font-size:0.92em; }
+  .dq-list > li:last-child { border-bottom:none; }
+  .dq-meta { color:var(--muted); font-size:0.9em; }
+  .dq-list a { color:var(--accent2); text-decoration:none; }
+  .dq-list a:hover { text-decoration:underline; }
+  .dq-pair a { color:var(--text); }
+  .dq-pair { display:grid; gap:6px; margin-top:6px; }
+  .dq-pair > div { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:6px 8px;
+                   border:1px solid var(--border); border-radius:6px; }
+  .dq-pair .grow { flex:1 1 220px; }
+  .dq-sev-important { background: rgba(239, 100, 97, 0.15); color: var(--danger); }
+  .dq-sev-info { background: rgba(139, 149, 171, 0.15); color: var(--muted); }
+  .dq-sev-none { background: rgba(79, 209, 165, 0.15); color: var(--accent); }
+  .dq-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+</style>
+
+<script>
+const T = {{ translations_for(lang, 'quality.')|tojson }};
+const LOCALE = {{ lang|default('de')|tojson }} === 'en' ? 'en-US' : 'de-DE';
+const SHOW_FIRST = 20;
+const expanded = new Set();
+const openPanels = new Set();
+
+function tr(key, vars) {
+  let text = T['quality.' + key] || key;
+  for (const [k, v] of Object.entries(vars || {})) text = text.split('{' + k + '}').join(v);
+  return text;
+}
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtDate(iso) {
+  if (!iso) return '–';
+  const d = new Date(iso);
+  if (isNaN(d)) return esc(iso);
+  return d.toLocaleString(LOCALE, {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+}
+function num(v, digits) {
+  if (v === null || v === undefined) return '–';
+  return Number(v).toLocaleString(LOCALE, {maximumFractionDigits: digits ?? 1});
+}
+
+function findingText(check, f) {
+  const vars = {
+    vehicle: esc(f.vehicle), date: fmtDate(f.start_time),
+    km: num(f.odometer_km, 0), prev_km: num(f.previous_odometer_km, 0),
+    soc_start: num(f.soc_start, 0), soc_end: num(f.soc_end, 0),
+    consumption: num(f.consumption, 1), price: num(f.price_per_kwh, 2),
+    source: esc(tr('source.' + f.source)), last: fmtDate(f.last_captured_at),
+  };
+  return tr('reason.' + f.reason, vars);
+}
+
+function sessionLine(s) {
+  const parts = [fmtDate(s.start_time)];
+  if (s.end_time) parts[0] += ' – ' + fmtDate(s.end_time);
+  if (s.soc_start !== null || s.soc_end !== null) parts.push(num(s.soc_start, 0) + ' → ' + num(s.soc_end, 0) + ' %');
+  if (s.energy_kwh !== null) parts.push(num(s.energy_kwh, 1) + ' kWh' + (s.energy_is_estimated ? ' ' + tr('estimated') : ''));
+  if (s.odometer_km !== null) parts.push(num(s.odometer_km, 0) + ' km');
+  if (s.price_total !== null) parts.push(num(s.price_total, 2) + ' €');
+  parts.push(tr('session_source.' + s.source) + (s.needs_review ? ', ' + tr('needs_review') : ''));
+  return parts.join(' · ');
+}
+
+function renderFinding(check, f) {
+  if (check === 'duplicates') {
+    const rows = f.sessions.map(s => `
+      <div>
+        <span class="grow"><a href="${esc(s.href)}">${esc(sessionLine(s))}</a>
+          ${s.id === f.suggested_keep_id ? `<span class="badge badge-active">${esc(tr('suggested'))}</span>` : ''}</span>
+        <button type="button" class="ghost" onclick="mergeKeep('${esc(s.id)}', '${esc(f.sessions.find(o => o.id !== s.id).id)}')">${esc(tr('keep_this'))}</button>
+      </div>`).join('');
+    return `<li><div>${esc(tr('reason.overlap', {vehicle: f.vehicle}))}</div><div class="dq-pair">${rows}</div></li>`;
+  }
+  let action = '';
+  if (check === 'stuck_open') {
+    action = `<button type="button" class="ghost" onclick="discardOpen('${esc(f.source)}', '${esc(f.vehicle_id)}')">${esc(tr('discard'))}</button>`;
+  } else if (f.href) {
+    action = `<a href="${esc(f.href)}">${esc(tr(f.session_id ? 'open_session' : 'open_settings'))}</a>`;
+  }
+  return `<li>${findingText(check, f)} ${action ? '<span class="dq-meta">· ' + action + '</span>' : ''}</li>`;
+}
+
+function renderCheck(c) {
+  const sev = c.count === 0 ? 'none' : c.severity;
+  const chip = c.count === 0 ? tr('no_findings') : tr('severity.' + c.severity) + ': ' + c.count;
+  const reviewedChip = c.reviewed_count ? ` <span class="badge dq-sev-info">${esc(tr('reviewed_count', {n: c.reviewed_count}))}</span>` : '';
+  const all = expanded.has(c.check);
+  const shown = all ? c.findings : c.findings.slice(0, SHOW_FIRST);
+  const more = c.findings.length - shown.length;
+  const list = shown.length
+    ? `<ul class="dq-list">${shown.map(f => renderFinding(c.check, f)).join('')}</ul>`
+    : '';
+  const moreBtn = more > 0
+    ? `<button type="button" class="ghost" onclick="expandCheck('${c.check}')">${esc(tr('show_more', {n: more}))}</button>` : '';
+  const actions = [];
+  if (c.count) actions.push(`<button type="button" class="ghost" onclick="reviewCheck('${c.check}')">${esc(tr('mark_reviewed'))}</button>`);
+  if (c.reviewed_count) actions.push(`<button type="button" class="ghost" onclick="unreviewCheck('${c.check}')">${esc(tr('unmark_reviewed'))}</button>`);
+  return `
+    <details class="panel" data-check="${c.check}" ${openPanels.has(c.check) ? 'open' : ''}>
+      <summary>${esc(tr('check.' + c.check + '.title'))}
+        <span class="badge dq-sev-${sev}" style="margin-left:8px">${esc(chip)}</span>${reviewedChip}</summary>
+      <div class="inner">
+        <p style="color:var(--muted); font-size:0.9em; margin-top:0">${esc(tr('check.' + c.check + '.description'))}</p>
+        ${list}
+        <div class="dq-actions">${moreBtn}${actions.join('')}</div>
+      </div>
+    </details>`;
+}
+
+function renderMerges(merges) {
+  const wrap = document.getElementById('dq-merges-wrap');
+  wrap.style.display = merges.length ? '' : 'none';
+  document.getElementById('dq-merges').innerHTML = `<ul class="dq-list">${merges.map(m => `
+    <li>${esc(tr('merge_line', {date: fmtDate(m.created_at), dropped: fmtDate(m.dropped_start_time)}))}
+      <span class="dq-meta">· <a href="sessions#edit=${esc(m.kept_id)}">${esc(tr('open_session'))}</a></span>
+      <button type="button" class="ghost" style="margin-left:8px" onclick="undoMerge('${esc(m.id)}')">${esc(tr('undo'))}</button></li>`).join('')}</ul>`;
+}
+
+async function load() {
+  document.querySelectorAll('#dq-checks details[open]').forEach(d => openPanels.add(d.dataset.check));
+  document.querySelectorAll('#dq-checks details:not([open])').forEach(d => openPanels.delete(d.dataset.check));
+  const res = await fetch('api/data-quality');
+  if (!res.ok) {
+    document.getElementById('dq-summary').textContent = tr('error');
+    return;
+  }
+  const data = await res.json();
+  const summary = (data.important_count || data.info_count)
+    ? tr('summary', {important: data.important_count, info: data.info_count})
+    : tr('summary_clean');
+  document.getElementById('dq-summary').textContent = summary;
+  document.getElementById('dq-checks').innerHTML = data.checks.map(renderCheck).join('');
+  renderMerges(data.merges);
+}
+
+async function call(method, url, body) {
+  const res = await fetch(url, {
+    method, headers: body ? {'Content-Type': 'application/json'} : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.json()).detail || ''; } catch (e) {}
+    alert(tr('error') + (detail ? ' ' + detail : ''));
+    return false;
+  }
+  return true;
+}
+
+function expandCheck(check) { expanded.add(check); load(); }
+async function reviewCheck(check) { if (await call('POST', `api/data-quality/${check}/review`)) load(); }
+async function unreviewCheck(check) { if (await call('DELETE', `api/data-quality/${check}/review`)) load(); }
+async function mergeKeep(keepId, dropId) {
+  if (!confirm(tr('confirm_merge'))) return;
+  if (await call('POST', 'api/data-quality/merge', {keep_id: keepId, drop_id: dropId})) load();
+}
+async function undoMerge(id) {
+  if (!confirm(tr('confirm_undo'))) return;
+  if (await call('POST', `api/data-quality/merge/${id}/undo`)) load();
+}
+async function discardOpen(source, vehicleId) {
+  if (!confirm(tr('confirm_discard'))) return;
+  if (await call('POST', 'api/data-quality/discard-open', {source, vehicle_id: vehicleId})) load();
+}
+
+load();
+</script>
+{% endblock %}

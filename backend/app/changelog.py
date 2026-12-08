@@ -5,6 +5,16 @@ lesen direkt aus dieser Liste, kein separater Build-Schritt noetig."""
 
 CHANGELOG = [
     {
+        "version": "0.59.0",
+        "date": "2026-12-02",
+        "title": "Datenqualität",
+        "changes": [
+            "Neue Seite Einstellungen → Datenqualität: Sie zeigt gesammelt, warum ein Verbrauch fehlt (kein km-Stand, km-Stand kleiner als davor, keine kWh), welche Werte unplausibel aussehen (SoC gesunken, Verbrauch unter 8 oder über 40 kWh/100 km, Preis über 1,50 €/kWh), welche Vorgänge doppelt sein könnten und welche Quelle seit über zwei Tagen einen offenen Ladevorgang hält. Dazu Fahrzeuge ohne Akkukapazität und Vorgänge ohne Anbieter.",
+            "Mögliche Dubletten lassen sich zusammenführen: Du wählst, welcher Vorgang bleibt, leere Felder werden aus dem anderen gefüllt. Das lässt sich rückgängig machen.",
+            "Hängende Vorgänge einer Quelle lassen sich verwerfen. „Als geprüft markieren“ blendet die aktuellen Funde einer Prüfung aus, neue erscheinen wieder.",
+        ],
+    },
+    {
         "version": "0.58.0",
         "date": "2026-11-28",
         "title": "Home Assistant: Ladebeginn zurückrechnen",

@@ -749,6 +749,47 @@ class IdempotencyKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class DataQualityReview(Base):
+    """Ein als geprueft markierter Fund der Datenqualitaets-Karte.
+
+    Je Fund eine Zeile (`check_name` + stabiler `key`, siehe data_quality.py). Die
+    Karte zaehlt danach nur noch Funde, deren Schluessel hier fehlt - ein neuer
+    Fund derselben Pruefung taucht also wieder auf. Aendert der Nutzer nichts an
+    den Daten, bleibt der Schluessel derselbe.
+    """
+    __tablename__ = "data_quality_reviews"
+    __table_args__ = (
+        UniqueConstraint("user_id", "check_name", "key", name="uq_dq_review_user_check_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    check_name: Mapped[str] = mapped_column(String)
+    key: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class DataQualityMerge(Base):
+    """Rueckgaengig-Information fuer eine ueber die Datenqualitaets-Karte
+    zusammengefuehrte Dublette.
+
+    `kept_before` ist der behaltene Vorgang VOR dem Zusammenfuehren, `dropped`
+    der geloeschte - beide als JSON aller Spalten, verschluesselt wie Notizen
+    und GPS (sie enthalten beides). Rueckgaengig stellt den behaltenen wieder
+    her und legt den geloeschten mit NEUER ID an: die alte steht als Grabstein
+    bei den Apps, eine wiederauferstandene ID waere dort Glueckssache.
+    """
+    __tablename__ = "data_quality_merges"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=gen_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    kept_id: Mapped[str] = mapped_column(String)
+    kept_before: Mapped[str] = mapped_column(EncryptedString)
+    dropped: Mapped[str] = mapped_column(EncryptedString)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class TireSet(Base):
     """Ein Reifensatz ab seinem Montagedatum.
 

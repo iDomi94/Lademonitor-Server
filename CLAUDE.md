@@ -73,10 +73,11 @@ backend/app/
     vehicles.py, providers.py, locations.py, sessions.py, stats.py, importer.py,
     geocoding.py, backup.py, auth.py, webdav_backup.py, myskoda.py, email.py,
     sync.py, tires.py, provider_fees.py, vehicle_costs.py, reminders.py, reimbursement.py,
-    combustion_vehicle.py, bmw_cardata.py, vw_data_act.py, renault.py
+    combustion_vehicle.py, bmw_cardata.py, vw_data_act.py, renault.py, data_quality.py
   auth.py            - Passwort-Hashing, Token-Handling, Auth-Dependencies
   sync.py            - record_deletion(): Grabstein fuer eine geloeschte Zeile
   active_sessions.py - Laufende Ladevorgaenge ("laedt gerade") aus Pollern und HA
+  data_quality.py    - Datenqualitaets-Karte (siehe Abschnitt "Datenqualitaet")
   session_merge.py   - Mehrere Quellen je Fahrzeug: ergaenzen statt Dublette (siehe Abschnitt
                           "Mehrere Datenquellen je Fahrzeug")
   tires.py           - Reifensaetze, temperaturbereinigter Vergleich
@@ -3297,6 +3298,45 @@ Web: Feld im Formular, Zeile unter dem Verbrauch in der Liste, Abschnitt im
 Dashboard. Fahrweise bewusst ohne Schalter - sie bleibt im Rest. Tests:
 `tests/test_drive_breakdown.py`. **Offen:** Vorgabewerte nur an synthetischen
 Daten geprueft; der Kaelteverlust des Akkus (je km) landet im Heizterm (je h).
+
+## Datenqualitaet (`data_quality.py`, `routers/data_quality.py`, `templates/settings_quality.html`, ab 2026-12-02, v0.59.0)
+
+Idee aus skoda-mate (AGPL-3.0, nur die Idee, kein Code), Wunsch des Nutzers
+02.12.2026 nach einem Vergleich: Verlaufsfunktionen (Ladekurve, Standverlust)
+und ein Fahrtenbuch wollte er ausdruecklich NICHT (Home Assistant hat den
+Verlauf, ein Fahrtenbuch aus Abrufen waere zu ungenau), ebenso keine Start-
+oder Minutengebuehr (Blockiergebuehr traegt er im Gesamtpreis nach).
+
+Unterseite `/data-quality` (Kachel in den Einstellungen), nur Server und Web.
+`GET /api/data-quality` liest nur vorhandene Daten, keine Quelle wird
+abgefragt. Fuenf Pruefungen mit stabilem Schluessel je Fund (Regeln im
+Docstring): Verbrauch fehlt (kein km-Stand, km-Stand KLEINER als davor -
+gleich ist erlaubt, keine kWh; nicht bei nur einem Vorgang), unplausibel
+(SoC gesunken, Verbrauch < 8 / > 40 kWh/100 km, > 1,50 EUR/kWh), Dubletten
+(gleiche Regel wie `session_merge._matches`), haengende offene Vorgaenge
+(Poller-`open_*` aelter als 48 h oder bei abgeschalteter Quelle, HA-Startmeldung
+aelter als 48 h), Stammdaten (keine Akkukapazitaet, Vorgang ohne Anbieter).
+
+Die API liefert `reason` plus Werte statt fertiger Saetze, weil API-Anfragen
+keine Sprache setzen; die Seite baut die Texte aus `quality.*` (ueber den neuen
+Jinja-Global `translations_for`). "Als geprueft markieren" speichert die
+Schluessel der aktuellen Funde (`DataQualityReview`), gezaehlt werden danach
+nur neue; ein Schluessel enthaelt die beanstandeten Werte, eine Aenderung
+daran laesst den Fund wieder auftauchen.
+
+**Zusammenfuehren** nimmt `session_merge.merge_into` (leere Felder immer,
+vorhandene nur an automatisch-zu-pruefenden), haengt die Notiz an, legt einen
+Grabstein fuer den geloeschten Vorgang an und speichert beide Zustaende als
+verschluesseltes JSON (`DataQualityMerge`). **Rueckgaengig** stellt den
+behaltenen wieder her und legt den geloeschten mit NEUER ID an - die alte
+steht bei den Apps als Grabstein. Vorschlag, wer bleibt: bestaetigt vor "zu
+pruefen", von Hand/Import vor automatisch, dann der vollstaendigere.
+**Verwerfen** ruft `charge_detection.reset_open_session()` (Protokollzeile
+`session_discarded`) bzw. `active_sessions.clear_report()`; steckt das Kabel
+noch, beginnt die Quelle beim naechsten Abruf neu. Beide Tabellen per
+`create_all()`, `_purge_owned_data()` loescht sie mit. Tests:
+`tests/test_data_quality.py`. **Offen:** nicht im Browser angesehen; die
+Apps zeigen die Karte nicht.
 
 ## Backup-Export/-Import (`routers/backup.py`)
 
