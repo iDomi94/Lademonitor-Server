@@ -1163,3 +1163,9 @@ button.ghost:hover { border-color: var(--accent2); color: var(--accent2); opacit
 }
 @keyframes active-pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .active-dot { animation: none; } }
+
+/* Ladekurve (static/curve.js) */
+.curve-legend { display: flex; gap: 16px; font-size: 13px; margin-bottom: 4px; }
+.modal .box.wide { max-width: 760px; }
+.icon-btn.curve:hover { color: #3d8ee0; }
+.curve-profile h3 { font-size: 14px; margin: 12px 0 4px; }

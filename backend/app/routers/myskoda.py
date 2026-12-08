@@ -24,7 +24,7 @@ from ..auth import get_current_user
 from ..database import get_db
 from ..auto_enable import should_enable
 from ..log_export import zip_response
-from ..myskoda_poller import poll_vehicle, test_connection
+from ..myskoda_poller import max_rate_interval, poll_vehicle, test_connection
 
 router = APIRouter(prefix="/api/myskoda", tags=["myskoda"])
 
@@ -67,7 +67,11 @@ def _get_or_create_config(
 
 def _to_out(db: Session, config: models.MySkodaConfig) -> schemas.MySkodaConfigOut:
     vehicle = db.get(models.Vehicle, config.vehicle_id)
+    limit, shared, max_interval = max_rate_interval(db, config)
     return schemas.MySkodaConfigOut(
+        max_rate_interval_minutes=max_interval,
+        quota_limit_assumed=limit,
+        quota_shared_vehicles=shared,
         vehicle_id=config.vehicle_id,
         vehicle_name=vehicle.name if vehicle else "?",
         enabled=config.enabled,

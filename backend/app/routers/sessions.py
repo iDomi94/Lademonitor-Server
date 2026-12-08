@@ -18,6 +18,9 @@ from .locations import match_location
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
+# Quelle einer per Push mitgeschickten Ladekurve (models.ChargingCurve.source).
+CURVE_SOURCE_HA = "home_assistant"
+
 # Obergrenze fuer ein AUSDRUECKLICH angefordertes `limit` (siehe list_sessions).
 # Kein Default - wer nichts angibt, bekommt alles. Der Wert begrenzt nur, wie
 # gross eine einzelne angeforderte Seite sein darf.
@@ -73,6 +76,13 @@ def attach_consumption(db: Session, user_id: str, sessions: list[models.Charging
     } if sessions else {}
     for s in sessions:
         s.energy_meter_effective = effective_meter(s, provider_meters)
+
+    # Ladekurve vorhanden? (Nur die Anzahl - die Punkte holt die Detailansicht.)
+    from ..charge_curve import sessions_with_curve
+
+    counts = sessions_with_curve(db, [s.id for s in sessions if s.id])
+    for s in sessions:
+        s.curve_point_count = counts.get(s.id)
 
 
 def normalize_energy_meter(session: models.ChargingSession, db: Session) -> None:
@@ -246,6 +256,25 @@ def list_sessions(
 # --- Laufende Ladevorgaenge (siehe active_sessions.py) ----------------------
 # Vor den "/{session_id}"-Routen registriert, sonst faengt DELETE
 # "/{session_id}" den Pfad "/active" ab.
+
+@router.get("/{session_id}/curve")
+def get_session_curve(
+    session_id: str,
+    db: Session = Depends(get_db),
+    user: models.User = Depends(get_current_user),
+):
+    """Ladekurve eines Vorgangs (charge_curve.py). 404 ohne Kurve - wie bei
+    fremden Vorgaengen, die es fuer diesen Nutzer nicht gibt."""
+    from ..charge_curve import curve_for, curve_out
+
+    session = db.get(models.ChargingSession, session_id)
+    if session is None or session.user_id != user.id:
+        raise HTTPException(404, "Ladevorgang nicht gefunden")
+    curve = curve_for(db, session.id)
+    if curve is None:
+        raise HTTPException(404, "Keine Ladekurve zu diesem Vorgang")
+    return curve_out(session, curve)
+
 
 @router.get("/active", response_model=list[schemas.ActiveSessionOut])
 def list_active_sessions(
@@ -512,7 +541,14 @@ def push_auto_session(
     # Der laufende Vorgang ist hiermit beendet (auch bei einer Dublette).
     clear_report(db, user.id, vehicle.id)
 
+    from ..charge_curve import attach as attach_curve, normalize as normalize_curve
+
+    curve = normalize_curve(payload.curve)
+
     if existing:
+        # Ein erneuter Push (Warteschlange in Lademonitor-HA) darf die Kurve
+        # nachreichen, wenn sie beim ersten Mal fehlte.
+        attach_curve(db, existing, curve, CURVE_SOURCE_HA)
         db.commit()
         attach_consumption(db, user.id, [existing])
         return existing
@@ -600,12 +636,14 @@ def push_auto_session(
 
     match, _changes = merge_or_none(db, session, "Home Assistant")
     if match is not None:
+        attach_curve(db, match, curve, CURVE_SOURCE_HA)
         db.commit()
         db.refresh(match)
         attach_consumption(db, user.id, [match])
         return match
 
     db.add(session)
+    attach_curve(db, session, curve, CURVE_SOURCE_HA)
     db.commit()
     db.refresh(session)
     attach_consumption(db, user.id, [session])

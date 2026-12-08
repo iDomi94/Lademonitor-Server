@@ -138,6 +138,19 @@
   <div id="battery-vehicles"></div>
 </div>
 
+<h2>{{ t('curve.profile.heading') }}</h2>
+
+<details class="help">
+  <summary>{{ t('temp.help.summary') }}</summary>
+  <p>{{ t('curve.profile.help') }}</p>
+</details>
+
+<div class="card curve-profile" id="curve-profile-card">
+  <p class="tempempty" id="curve-profile-empty">{{ t('curve.profile.empty') }}</p>
+  <div id="curve-profile-dc"></div>
+  <div id="curve-profile-ac"></div>
+</div>
+
 <script>
 function setText(id, value) {
   const el = document.getElementById(id);
@@ -895,11 +908,50 @@ async function loadBreakdown() {
     + '</tbody>';
 }
 
+const CURVE_PROFILE_T = {
+  heading: {{ t('curve.profile.type_heading')|tojson }},
+  learning: {{ t('curve.profile.learning')|tojson }},
+  profileLabel: {{ t('curve.profile.chart_label')|tojson }},
+  barTitle: {{ t('curve.profile.bar_title')|tojson }},
+  asTable: {{ t('curve.as_table')|tojson }},
+  colSoc: {{ t('curve.profile.col_soc')|tojson }},
+  colSessions: {{ t('curve.profile.col_sessions')|tojson }},
+};
+
+// Ladekurve nach Akkustand (charge_curve.soc_profile) - ohne Zeitraumfilter,
+// nur das Fahrzeug zaehlt.
+async function loadCurveProfile() {
+  const vehicleId = new URLSearchParams(filterQueryString().replace(/^\?/, '')).get('vehicle_id');
+  const res = await fetch('api/stats/charging-curve' + (vehicleId ? '?vehicle_id=' + encodeURIComponent(vehicleId) : ''));
+  if (!res.ok) return;
+  const data = await res.json();
+  let any = false;
+  for (const kind of ['dc', 'ac']) {
+    const series = data[kind];
+    const box = document.getElementById('curve-profile-' + kind);
+    box.innerHTML = '';
+    if (!series.sessions) continue;
+    any = true;
+    const type = kind.toUpperCase();
+    const head = CURVE_PROFILE_T.heading.replace('{type}', type).replace('{count}', series.sessions)
+      + (series.max_power_kw != null ? ` · max. ${fmtNumber(series.max_power_kw, 0)} kW` : '');
+    box.innerHTML = `<h3>${head}</h3><div></div>`;
+    const chart = box.querySelector('div');
+    if (series.steps.length) {
+      renderSocProfile(chart, series, CURVE_PROFILE_T, CURVE_COLORS[type]);
+    } else {
+      chart.innerHTML = `<p class="tempempty">${CURVE_PROFILE_T.learning.replace('{min}', data.min_sessions_per_step)}</p>`;
+    }
+  }
+  document.getElementById('curve-profile-empty').hidden = any;
+}
+
 function loadAll() {
   loadStats();
   loadTemperature();
   loadBreakdown();
   loadBattery();
+  loadCurveProfile();
 }
 renderFilterBar('filter-bar', loadAll);
 loadAll();

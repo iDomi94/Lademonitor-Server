@@ -148,7 +148,7 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
-from . import models
+from . import charge_curve, models
 from .session_merge import merge_or_none
 from .routers.sessions import (
     apply_provider_price,
@@ -555,6 +555,7 @@ def reset_open_session(config: Any) -> None:
     config.open_energy_raw_kwh = None
     config.open_energy_first_kwh = None
     config.open_charging_seen = None
+    config.open_curve = None
 
 
 # --------------------------------------------------------------------------
@@ -589,6 +590,7 @@ def create_session(
     longitude: float | None,
     notes: str,
     energy_kwh: float | None = None,
+    curve: list[list] | None = None,
 ) -> models.ChargingSession | None:
     """Legt den Ladevorgang an - mit derselben Nachbearbeitung wie der
     Home-Assistant-Push (`routers/sessions.py::push_auto_session`).
@@ -679,9 +681,13 @@ def create_session(
             ),
             force=True,
         )
+        if curve:
+            charge_curve.attach(db, match, curve, source.id_prefix)
         return None
 
     db.add(session)
+    if curve:
+        charge_curve.attach(db, session, curve, source.id_prefix)
     return session
 
 
@@ -739,6 +745,8 @@ def start_open_session(db: Session, config: Any, snapshot: Any, source: Detectio
     _add_energy(config, first_energy)
     # Was davon schon vor dem ersten Bericht geladen war (energy_based_start).
     config.open_energy_first_kwh = config.open_energy_kwh
+    config.open_curve = None
+    charge_curve.append_open_point(config, snapshot)
 
     source.log(
         db,
@@ -785,6 +793,7 @@ def update_open_session(db: Session, config: Any, snapshot: Any) -> None:
         config.open_latitude, config.open_longitude = coords
 
     _add_energy(config, _snapshot_energy(snapshot))
+    charge_curve.append_open_point(config, snapshot)
 
 
 def _energy_backdated_time(
@@ -827,8 +836,10 @@ def finish_open_session(
     db: Session, config: Any, snapshot: Any, source: DetectionSource
 ) -> None:
     """Uebergang "verbunden" -> "nicht verbunden": Ladevorgang abschliessen."""
-    # Der Zaehlerstand beim Ausstecken gehoert noch zum Vorgang.
+    # Der Zaehlerstand beim Ausstecken gehoert noch zum Vorgang - und der
+    # letzte Stand ans Ende der Ladekurve.
     _add_energy(config, _snapshot_energy(snapshot))
+    charge_curve.append_open_point(config, snapshot)
 
     # Den vom Abfrageintervall verschluckten Anfang nachtragen, bevor irgendwas
     # daraus abgeleitet wird (Dauer, SoC-Delta, external_session_id).
@@ -934,6 +945,7 @@ def finish_open_session(
         longitude=config.open_longitude,
         notes=notes,
         energy_kwh=energy,
+        curve=charge_curve.open_points(config),
     )
 
     duration_min = round((end_time - start_time).total_seconds() / 60)

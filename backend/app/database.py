@@ -722,6 +722,22 @@ def run_light_migrations() -> None:
                 text(f"ALTER TABLE active_charge_reports ADD COLUMN IF NOT EXISTS {coord} VARCHAR")
             )
 
+        # v0.60.0: Ladekurve des offenen Vorgangs (charge_curve.py) und
+        # MyŠkoda-Abrufintervall als Kommazahl (ab 1 Minute; das Kontingent
+        # liegt inzwischen bei 50 Anfragen je Stunde).
+        for curve_table in ("myskoda_configs", "vw_data_act_configs", "renault_configs"):
+            conn.execute(
+                text(f"ALTER TABLE {curve_table} ADD COLUMN IF NOT EXISTS open_curve TEXT")
+            )
+        for interval_column in ("poll_interval_idle_minutes", "poll_interval_active_minutes"):
+            if _column_data_type(conn, "myskoda_configs", interval_column) == "integer":
+                conn.execute(
+                    text(
+                        f"ALTER TABLE myskoda_configs ALTER COLUMN {interval_column} "
+                        "TYPE DOUBLE PRECISION"
+                    )
+                )
+
         # Einmalige Datenkorrekturen. Anders als ADD COLUMN IF NOT EXISTS sind
         # sie nicht von selbst idempotent: ein Nutzer kann den Wert danach von
         # Hand wieder umstellen, und das darf der naechste Start nicht kippen.

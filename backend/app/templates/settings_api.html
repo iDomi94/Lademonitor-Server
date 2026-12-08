@@ -36,8 +36,12 @@
   <div><label>{{ t('settings.myskoda.vehicle') }}</label><select id="ms-vehicle"></select></div>
   <div><label>{{ t('settings.myskoda.apikey') }}</label><input type="password" id="ms-apikey" placeholder="{{ t('settings.myskoda.apikey') }}" autocomplete="off"></div>
   <div><label>{{ t('settings.myskoda.vin') }}</label><input id="ms-vin" placeholder="TMB..." maxlength="17" autocomplete="off"></div>
-  <div><label>{{ t('settings.myskoda.idle_interval') }}</label><input type="number" id="ms-idle" min="3" max="1440" value="20"></div>
-  <div><label>{{ t('settings.myskoda.active_interval') }}</label><input type="number" id="ms-active" min="3" max="1440" value="5"></div>
+  <div><label>{{ t('settings.myskoda.idle_interval') }}</label><input type="number" id="ms-idle" min="1" max="1440" step="0.25" value="20"></div>
+  <div><label>{{ t('settings.myskoda.active_interval') }}</label><input type="number" id="ms-active" min="1" max="1440" step="0.25" value="5"></div>
+  <div style="grid-column: 1 / -1; display:flex; gap:12px; align-items:center; flex-wrap:wrap">
+    <button type="button" class="secondary" id="ms-max-rate" onclick="msMaxRate()">{{ t('settings.myskoda.max_rate') }}</button>
+    <span class="muted" id="ms-max-rate-hint" style="font-size:0.85em; flex:1; min-width:240px"></span>
+  </div>
   <div>
     <label><input type="checkbox" id="ms-missed" style="width:auto; display:inline-block; margin-right:6px">{{ t('settings.myskoda.missed') }}</label>
   </div>
@@ -298,6 +302,8 @@ const T = {
   msPollingOn: {{ t('settings.myskoda.polling_on')|tojson }},
   msPollingOff: {{ t('settings.myskoda.polling_off')|tojson }},
   msPleaseAddVehicle: {{ t('settings.myskoda.status.please_add_vehicle')|tojson }},
+  msMaxRateHint: {{ t('settings.myskoda.max_rate_hint')|tojson }},
+  msMaxRateShared: {{ t('settings.myskoda.max_rate_shared')|tojson }},
   msStatusOk: {{ t('settings.myskoda.status.ok')|tojson }},
   msStatusError: {{ t('settings.myskoda.status.error')|tojson }},
   msStatusAuthError: {{ t('settings.myskoda.status.auth_error')|tojson }},
@@ -495,6 +501,8 @@ async function loadMyskodaConfig() {
   document.getElementById('ms-vin').value = c.vin || '';
   document.getElementById('ms-idle').value = c.poll_interval_idle_minutes;
   document.getElementById('ms-active').value = c.poll_interval_active_minutes;
+  msMaxRateConfig = c;
+  msRenderMaxRateHint();
   document.getElementById('ms-missed').checked = c.detect_missed_sessions;
   document.getElementById('ms-missed-delta').value = c.missed_session_min_soc_delta;
   document.getElementById('ms-backdate').checked = c.backdate_session_start;
@@ -535,6 +543,28 @@ async function loadMyskodaLog() {
     </tr>`).join('');
 }
 
+// Knopf "Maximale Abrufe" (v0.60.0): das Intervall rechnet der Server
+// (myskoda_poller.max_rate_interval), hier wird es nur eingetragen - gespeichert
+// wird erst mit dem normalen Speichern.
+let msMaxRateConfig = null;
+function msRenderMaxRateHint() {
+  const c = msMaxRateConfig;
+  const hint = document.getElementById('ms-max-rate-hint');
+  if (!c || c.max_rate_interval_minutes == null) { hint.textContent = ''; return; }
+  const minutes = c.max_rate_interval_minutes;
+  const perHour = Math.floor(60 / minutes) * (c.quota_shared_vehicles || 1);
+  const reserve = Math.max(0, c.quota_limit_assumed - perHour);
+  hint.textContent = T.msMaxRateHint
+    .replace('{minutes}', minutes.toLocaleString(window.LADEMONITOR_LANG))
+    .replace('{per_hour}', perHour).replace('{limit}', c.quota_limit_assumed).replace('{reserve}', reserve)
+    + (c.quota_shared_vehicles > 1 ? ' ' + T.msMaxRateShared.replace('{count}', c.quota_shared_vehicles) : '');
+}
+function msMaxRate() {
+  if (!msMaxRateConfig) return;
+  document.getElementById('ms-idle').value = msMaxRateConfig.max_rate_interval_minutes;
+  document.getElementById('ms-active').value = msMaxRateConfig.max_rate_interval_minutes;
+}
+
 function msRenderEnabledState() {
   const on = document.getElementById('ms-enabled').checked;
   document.getElementById('ms-enabled-state').textContent = on ? T.msPollingOn : T.msPollingOff;
@@ -563,8 +593,8 @@ function msBuildPayload() {
     enabled: document.getElementById('ms-enabled').checked,
     api_key: document.getElementById('ms-apikey').value || null,
     vin: document.getElementById('ms-vin').value || null,
-    poll_interval_idle_minutes: parseInt(document.getElementById('ms-idle').value || 20),
-    poll_interval_active_minutes: parseInt(document.getElementById('ms-active').value || 5),
+    poll_interval_idle_minutes: parseFloat(document.getElementById('ms-idle').value || 20),
+    poll_interval_active_minutes: parseFloat(document.getElementById('ms-active').value || 5),
     detect_missed_sessions: document.getElementById('ms-missed').checked,
     missed_session_min_soc_delta: parseInt(document.getElementById('ms-missed-delta').value || 5),
     backdate_session_start: document.getElementById('ms-backdate').checked,
