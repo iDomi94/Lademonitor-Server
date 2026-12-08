@@ -190,3 +190,17 @@ def test_soc_profile_averages_per_step_and_type(client):
     assert by_step[20]["avg_power_kw"] == 110.0
     assert by_step[20]["sessions"] == 2
     assert by_step[70]["avg_power_kw"] < by_step[20]["avg_power_kw"]
+
+
+def test_soc_profile_returns_cloud_points_per_charge_and_percent(client):
+    register(client)
+    create_vehicle(client)
+    _push(client, _ha_curve(), ext="a")
+    data = client.get("/api/stats/charging-curve").json()
+    points = data["dc"]["points"]
+    assert points, data
+    # Je Ladung hoechstens ein Punkt je ganzem Prozent, Leistung > 0.
+    socs = [p[0] for p in points]
+    assert len(socs) == len(set(socs))
+    assert all(0 <= p[0] <= 100 and p[1] > 0 for p in points)
+    assert data["ac"]["points"] == []

@@ -1169,3 +1169,9 @@ button.ghost:hover { border-color: var(--accent2); color: var(--accent2); opacit
 .modal .box.wide { max-width: 760px; }
 .icon-btn.curve:hover { color: #3d8ee0; }
 .curve-profile h3 { font-size: 14px; margin: 12px 0 4px; }
+
+/* Ladekurve: Umschalter Zeit / Akkustand (wie .source-switch) */
+.curve-mode { display: flex; gap: 6px; margin: 0 0 10px; }
+.curve-mode button { background: transparent; color: var(--text); border: 1px solid var(--border); padding: 4px 12px; font-size: 13px; }
+.curve-mode button:hover { border-color: var(--accent2); color: var(--accent2); opacity: 1; }
+.curve-mode button.active { background: var(--accent); border-color: var(--accent); color: #0f1420; }

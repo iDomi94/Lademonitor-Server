@@ -31,6 +31,9 @@ ab wann das Fahrzeug drosselt, auch wenn eine einzelne Ladung nur wenige Punkte
 hat. Idee aus skoda-mate (nur die Idee). Je Ladung zaehlt jede Stufe hoechstens
 einmal (Mittel ihrer Punkte), sonst bestimmte eine dicht gemessene Heimladung
 das Bild allein; eine Stufe erscheint erst ab `MIN_SESSIONS_PER_STEP` Ladungen.
+Seit 0.60.0 (Wunsch des Nutzers 08.12.2026) zeigt das Dashboard das als
+Punktwolke mit Trendlinie: `points` je Art haelt je Ladung und ganzem Prozent
+Akkustand einen Punkt (Mittel der Leistung), die Stufenmittel sind die Linie.
 """
 
 from __future__ import annotations
@@ -52,6 +55,8 @@ MIN_SESSIONS_PER_STEP = 2
 # Punkte mit so wenig Leistung sind Standby/Pause, keine Ladeleistung - sie
 # gehoeren in die Kurve des Vorgangs, nicht in das Mittel je Akkustand.
 MIN_PROFILE_POWER_KW = 0.5
+# Hoechstens so viele Punkte je Art in der Wolke (je Ladung bis zu 100).
+MAX_PROFILE_POINTS = 4000
 
 
 # --------------------------------------------------------------------------
@@ -364,6 +369,7 @@ def soc_profile(
         query = query.filter(models.ChargingSession.vehicle_id == vehicle_id)
 
     # Art -> Stufe -> Liste der Mittelwerte je Ladung
+    cloud: dict[str, list[list[float]]] = {"AC": [], "DC": []}
     steps: dict[str, dict[int, list[float]]] = {"AC": {}, "DC": {}}
     sessions: dict[str, int] = {"AC": 0, "DC": 0}
     peaks: dict[str, list[float]] = {"AC": [], "DC": []}
@@ -372,17 +378,21 @@ def soc_profile(
         if kind not in steps:
             continue
         per_step: dict[int, list[float]] = {}
+        per_percent: dict[int, list[float]] = {}
         for _t, kw, soc in _load(curve):
             if kw is None or soc is None or kw < MIN_PROFILE_POWER_KW:
                 continue
             step = min(int(soc // SOC_STEP) * SOC_STEP, 100 - SOC_STEP)
             per_step.setdefault(step, []).append(kw)
+            per_percent.setdefault(int(round(soc)), []).append(kw)
         if not per_step:
             continue
         sessions[kind] += 1
         peaks[kind].append(max(max(v) for v in per_step.values()))
         for step, values in per_step.items():
             steps[kind].setdefault(step, []).append(sum(values) / len(values))
+        for percent, values in sorted(per_percent.items()):
+            cloud[kind].append([percent, round(sum(values) / len(values), 1)])
 
     def series(kind: str) -> dict:
         rows = [
@@ -395,8 +405,14 @@ def soc_profile(
             for step, values in sorted(steps[kind].items())
             if len(values) >= MIN_SESSIONS_PER_STEP
         ]
+        points = cloud[kind]
+        if len(points) > MAX_PROFILE_POINTS:
+            # Gleichmaessig ausduennen, die Wolke bleibt in ihrer Form.
+            stride = len(points) / MAX_PROFILE_POINTS
+            points = [points[int(i * stride)] for i in range(MAX_PROFILE_POINTS)]
         return {
             "sessions": sessions[kind],
+            "points": points,
             "max_power_kw": round(max(peaks[kind]), 1) if peaks[kind] else None,
             "steps": rows,
         }

@@ -3364,8 +3364,11 @@ reicht eine fehlende Kurve nach. Zwei Quellen fuer denselben Vorgang
 Leistung je 5 % SoC ueber alle Kurven, AC/DC getrennt, nur Punkte ab 0,5 kW; je
 Ladung zaehlt jede Stufe EINMAL (Mittel ihrer Punkte), sonst bestimmte eine
 dicht gemessene Heimladung das Bild; Stufe erst ab 2 Ladungen. Ohne
-Zeitraumfilter, nur Fahrzeug. **Offen:** nicht im Browser angesehen; die Apps
-zeigen die Kurve noch nicht.
+Zeitraumfilter, nur Fahrzeug. Gezeichnet als Punktwolke (`points`: je Ladung und
+ganzem Prozent ein Punkt, hoechstens `MAX_PROFILE_POINTS`) mit den Stufenmitteln
+als Trendlinie - Wunsch des Nutzers 08.12.2026 statt Balken. Die Kurve je
+Vorgang hat einen Umschalter Zeit / Akkustand (Leistung je ganzem Prozent,
+`localStorage`). **Offen:** die Apps zeigen die Kurve noch nicht.
 
 **MyŠkoda-Kontingent (im selben Schritt):** die API meldet seit Dezember 2026
 `RateLimit-Limit: 50` (Doku: 20). Intervalle sind seitdem Kommazahlen ab 1
