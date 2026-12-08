@@ -3368,7 +3368,10 @@ Zeitraumfilter, nur Fahrzeug. Gezeichnet als Punktwolke (`points`: je Ladung und
 ganzem Prozent ein Punkt, hoechstens `MAX_PROFILE_POINTS`) mit den Stufenmitteln
 als Trendlinie - Wunsch des Nutzers 08.12.2026 statt Balken. Die Kurve je
 Vorgang hat einen Umschalter Zeit / Akkustand (Leistung je ganzem Prozent,
-`localStorage`). **Offen:** die Apps zeigen die Kurve noch nicht.
+`localStorage`). **Apps** (iOS 1.24.0, Android 1.16): dieselben zwei
+Ansichten in der Detailansicht und die Punktwolke im Dashboard, nur im
+Server-Modus, gesperrt unter 0.60.0 (`chargingCurve`/`CHARGING_CURVE`);
+die Leistung je Prozent der Einzelkurve rechnen sie wie `curve.js` nach.
 
 **MyŠkoda-Kontingent (im selben Schritt):** die API meldet seit Dezember 2026
 `RateLimit-Limit: 50` (Doku: 20). Intervalle sind seitdem Kommazahlen ab 1
