@@ -3336,8 +3336,13 @@ pruefen", von Hand/Import vor automatisch, dann der vollstaendigere.
 `session_discarded`) bzw. `active_sessions.clear_report()`; steckt das Kabel
 noch, beginnt die Quelle beim naechsten Abruf neu. Beide Tabellen per
 `create_all()`, `_purge_owned_data()` loescht sie mit. Tests:
-`tests/test_data_quality.py`. **Offen:** nicht im Browser angesehen; die
-Apps zeigen die Karte nicht.
+`tests/test_data_quality.py`. **Apps** (iOS 1.25.0, Android 1.17, Wunsch des
+Nutzers 09.12.2026): Tool "Datenqualitaet" ganz oben in Tools, nur im
+Server-Modus, gesperrt unter 0.59.0 (`dataQuality`/`DATA_QUALITY`); sie
+rechnen nichts nach, sondern zeigen diese Antwort und rufen dieselben
+Reparatur-Endpunkte auf - die Saetze zu `reason` liegen dort ein zweites Mal
+(neue Gruende also in beiden Apps nachziehen). **Offen:** nicht im Browser
+angesehen.
 
 ## Ladekurve (`charge_curve.py`, `static/curve.js`, ab 2026-12-08, v0.60.0)
 
