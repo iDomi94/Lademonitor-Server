@@ -244,3 +244,66 @@ def test_existing_vw_portal_sessions_become_estimates(client, db_session):
     vw = next(s for k, s in by_id.items() if k.startswith("vwda-"))
     assert (vw.energy_kwh, vw.energy_is_estimated, vw.energy_meter) == (49.0, True, None)
     assert by_id["ha-wallbox"].energy_is_estimated is False
+
+
+def test_two_ha_charges_back_to_back_stay_two(client, db_session):
+    """Enyaq 12.12.2026: Ladung bis 10:33, kurz abgesteckt, neue ab 10:34."""
+    setup(client, db_session)
+    first_start = datetime(2026, 12, 12, 8, 1, 56)
+    first_end = datetime(2026, 12, 12, 9, 33, 46)
+    ha_push(client, "2026-12-12T09:01:56+01:00", start=first_start, end=first_end,
+            soc_start=55, soc_end=75)
+
+    res = client.post("/api/sessions/auto", json={
+        "vehicle_external_id": "enyaq",
+        "external_session_id": "2026-12-12T10:34:50+01:00",
+        "start_time": local(datetime(2026, 12, 12, 9, 34, 50)).isoformat(),
+        "end_time": local(datetime(2026, 12, 12, 11, 14, 37)).isoformat(),
+        "soc_start": 75,
+        "soc_end": 80,
+        "odometer_km": 60775,
+    })
+    assert res.status_code == 201
+    assert "X-Lademonitor-Merged-Into" not in res.headers
+
+    sessions = sorted(all_sessions(db_session), key=lambda s: s.start_time)
+    assert len(sessions) == 2
+    assert (sessions[0].soc_start, sessions[0].soc_end) == (55, 75)
+    assert (sessions[1].soc_start, sessions[1].soc_end, sessions[1].odometer_km) == (75, 80, 60775)
+
+
+def test_same_source_overlapping_for_real_is_still_one(client, db_session):
+    """Dieselbe Quelle, andere Kennung, aber echte Ueberschneidung: ein Vorgang."""
+    setup(client, db_session)
+    ha_push(client, "ha-1")
+    res = client.post("/api/sessions/auto", json={
+        "vehicle_external_id": "enyaq",
+        "external_session_id": "ha-1-neu",
+        "start_time": local(PLUG_UTC + timedelta(minutes=5)).isoformat(),
+        "end_time": local(END_UTC).isoformat(),
+        "soc_start": 12,
+        "soc_end": 80,
+    })
+    assert res.status_code == 201
+    assert res.headers["X-Lademonitor-Merged-Into"] == res.json()["id"]
+    assert len(all_sessions(db_session)) == 1
+
+
+def test_poller_follow_up_charge_after_ha_is_new(client, db_session):
+    """Andere Quelle direkt nach dem Ende, SoC steigt weiter: eigene Ladung."""
+    _, config = setup(client, db_session)
+    ha_push(client, "ha-1", start=PLUG_UTC, end=PLUG_UTC + timedelta(hours=1),
+            soc_start=10, soc_end=40)
+    created = vw_session(db_session, config, start=PLUG_UTC + timedelta(hours=1, minutes=5),
+                         end=PLUG_UTC + timedelta(hours=2), soc=(40, 60))
+    assert created is not None
+    assert len(all_sessions(db_session)) == 2
+
+
+def test_poller_seeing_same_charge_late_is_still_merged(client, db_session):
+    """Poller sieht dieselbe Ladung erst nach dem HA-Ende, ohne SoC-Anstieg."""
+    _, config = setup(client, db_session)
+    ha_push(client)
+    assert vw_session(db_session, config, start=END_UTC + timedelta(minutes=5),
+                      end=END_UTC + timedelta(minutes=20), soc=(80, 80)) is None
+    assert len(all_sessions(db_session)) == 1

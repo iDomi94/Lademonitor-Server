@@ -3248,6 +3248,15 @@ hoeherem verliert auch gegen eine schlechtere Quelle - jede pollende Quelle,
 HA eingeschlossen, sieht das Einstecken zu spaet. Vorher ueberschrieb ein
 spaeter bemerkter HA-Start den zurueckdatierten MyŠkoda-Start.
 
+**Zwei Ladungen kurz nacheinander (seit v0.60.1):** dieselbe Quelle mit
+anderer `external_session_id` wird nur bei echter Ueberschneidung ohne Spiel
+zusammengefuehrt, und eine Folgeladung (Beginn nach dem Ende, Start-SoC >=
+End-SoC davor, SoC steigt) ist auch zwischen Quellen ein eigener Vorgang.
+Anlass: Enyaq 12.12.2026, kurz abgesteckt, der zweite HA-Push (Beginn eine
+Minute nach dem Ende des ersten) ging still im ersten auf. Ein Push, der
+zusammengefuehrt wird, traegt jetzt `X-Lademonitor-Merged-Into` in der
+Antwort. Die Datenqualitaet nutzt dieselbe Regel (`same_charge`).
+
 Die Sperre "nur eine Quelle" (`_other_active_source` in den VW-/Renault-Routern,
 `auto_enable.other_source_active`) ist entfallen.
 

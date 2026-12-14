@@ -17,7 +17,7 @@ Fuenf Pruefungen (`CHECKS`), jede liefert Funde mit einem STABILEN Schluessel:
   `MAX_PRICE_PER_KWH`. Meist ein Tippfehler.
 * ``duplicates`` - zwei Vorgaenge desselben Fahrzeugs, deren Zeiten nach
   derselben Regel zusammenpassen wie beim automatischen Zusammenfuehren
-  (`session_merge._matches`). Reparatur: zusammenfuehren, mit Rueckgaengig.
+  (`session_merge.same_charge`). Reparatur: zusammenfuehren, mit Rueckgaengig.
 * ``stuck_open`` - eine Quelle haelt seit mehr als `STUCK_AFTER` einen
   offenen Vorgang (Kabel steckt) oder bei abgeschalteter Quelle ueberhaupt
   einen; dazu eine liegen gebliebene Startmeldung aus Home Assistant.
@@ -46,7 +46,7 @@ from sqlalchemy.orm import Session
 
 from . import charge_curve, charge_detection, models
 from .consumption import compute_vehicle_consumptions
-from .session_merge import START_WINDOW, OVERLAP_TOLERANCE, _matches, merge_into
+from .session_merge import START_WINDOW, OVERLAP_TOLERANCE, merge_into, same_charge
 from .sync import record_deletion
 
 CHECKS = ("consumption_missing", "implausible", "duplicates", "stuck_open", "master_data")
@@ -158,7 +158,7 @@ def _check_sessions(vehicles, grouped) -> dict[str, list[dict]]:
             for b in sessions[i + 1:]:
                 if b.start_time > reach:
                     break
-                if not _matches(a, b.start_time, b.end_time):
+                if not same_charge(a, b):
                     continue
                 keep, drop = suggested_keep(a, b)
                 first, second = sorted((a.id, b.id))

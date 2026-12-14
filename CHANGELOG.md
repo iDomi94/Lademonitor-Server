@@ -6,6 +6,15 @@ auch in der App sichtbar – auf den Versions-Badge im Header klicken.
 Format angelehnt an [Keep a Changelog](https://keepachangelog.com/), Versionen
 folgen [Semantic Versioning](https://semver.org/).
 
+## [0.60.1] — 2026-12-14
+
+### Fixed
+- `session_merge`: zwei Vorgänge derselben Quelle mit verschiedener `external_session_id` werden nur noch bei echter Überschneidung (ohne `OVERLAP_TOLERANCE`) zusammengeführt. Vorher verschwand ein zweiter HA-Push, der eine Minute nach dem Ende des ersten begann, ohne Spur im ersten Vorgang (Enyaq 12.12.2026).
+- `session_merge`: Folgeladung (Beginn nach dem Ende des anderen, Start-SoC ≥ dessen End-SoC, SoC steigt) gilt auch zwischen verschiedenen Quellen als eigener Vorgang. Dieselbe Regel nutzt die Dublettenprüfung der Datenqualität (`same_charge`).
+
+### Changed
+- `POST /api/sessions/auto`: bei Zusammenführung mit einem vorhandenen Vorgang Header `X-Lademonitor-Merged-Into` (ID) und `X-Lademonitor-Merge-Changes` (Anzahl Änderungen) plus Log-Zeile.
+
 ## [0.60.0] — 2026-12-08
 
 ### Added

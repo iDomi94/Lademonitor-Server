@@ -5,6 +5,16 @@ lesen direkt aus dieser Liste, kein separater Build-Schritt noetig."""
 
 CHANGELOG = [
     {
+        "version": "0.60.1",
+        "date": "2026-12-14",
+        "title": "Zwei Ladungen kurz nacheinander bleiben zwei",
+        "changes": [
+            "Behoben: Wurde das Auto kurz abgesteckt und gleich wieder geladen, ging der zweite Ladevorgang aus Home Assistant verloren. Der Server hielt ihn für dieselbe Ladung wie den ersten und hat ihn ohne Hinweis darin aufgehen lassen. Zwei Ladungen derselben Quelle werden jetzt nur noch zusammengeführt, wenn sie sich wirklich überschneiden.",
+            "Auch zwischen zwei Quellen gilt eine Ladung, die erst nach dem Ende einer anderen beginnt und den Akkustand weiter anhebt, als eigener Vorgang.",
+            "Führt der Server einen Home-Assistant-Push mit einem vorhandenen Vorgang zusammen, steht das jetzt in der Antwort (Header X-Lademonitor-Merged-Into) und im Server-Log.",
+        ],
+    },
+    {
         "version": "0.60.0",
         "date": "2026-12-08",
         "title": "Ladekurve und schnellere MyŠkoda-Abrufe",
