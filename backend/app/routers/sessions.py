@@ -1,6 +1,8 @@
 from datetime import date, datetime, time
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
@@ -17,6 +19,7 @@ from ..sync import record_deletion
 from .locations import match_location
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+logger = logging.getLogger(__name__)
 
 # Quelle einer per Push mitgeschickten Ladekurve (models.ChargingCurve.source).
 CURVE_SOURCE_HA = "home_assistant"
@@ -508,6 +511,7 @@ def delete_session(
 @router.post("/auto", response_model=schemas.SessionOut, status_code=201)
 def push_auto_session(
     payload: schemas.AutoSessionPush,
+    response: Response,
     db: Session = Depends(get_db),
     user: models.User = Depends(get_current_user),
 ):
@@ -634,8 +638,17 @@ def push_auto_session(
     # beim zweiten Mal nichts mehr.
     from ..session_merge import merge_or_none
 
-    match, _changes = merge_or_none(db, session, "Home Assistant")
+    match, changes = merge_or_none(db, session, "Home Assistant")
     if match is not None:
+        # Kein neuer Datensatz: das muss im Ergebnis sichtbar sein, sonst
+        # verschwindet ein Push still (Fall 12.12.2026, siehe session_merge.py).
+        response.headers["X-Lademonitor-Merged-Into"] = match.id
+        response.headers["X-Lademonitor-Merge-Changes"] = str(len(changes))
+        logger.info(
+            "HA-Push %s (Fahrzeug %s, %s) mit vorhandenem Vorgang %s zusammengefuehrt: %s",
+            payload.external_session_id, vehicle.external_id, payload.start_time, match.id,
+            ", ".join(changes) if changes else "nichts geaendert",
+        )
         attach_curve(db, match, curve, CURVE_SOURCE_HA)
         db.commit()
         db.refresh(match)

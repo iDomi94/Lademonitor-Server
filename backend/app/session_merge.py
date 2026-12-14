@@ -13,6 +13,21 @@ Spiel, weil Poller Beginn und Ende verspaetet sehen) - zwei echte Ladevorgaenge
 koennen das nicht. Fehlt einem der beiden das Ende, reicht ein Beginn innerhalb
 von `START_WINDOW`. Bei mehreren Kandidaten gewinnt der naechstgelegene Beginn.
 
+**Seit v0.60.1 zwei Ausnahmen** (Fall Enyaq 12.12.2026: Ladung 09:01-10:33,
+kurz abgesteckt, zweite Ladung ab 10:34 - der zweite HA-Push verschwand ohne
+Spur im ersten Vorgang, weil die Luecke von einer Minute weit innerhalb des
+Spiels lag):
+
+* **Dieselbe Quelle mit anderer `external_session_id`** ist ein anderer
+  Vorgang - das Spiel ist nur fuer verschiedene Quellen da, die denselben
+  Vorgang verschieden spaet sehen. Hier zaehlt nur eine ECHTE Ueberschneidung
+  ohne Toleranz (z.B. dieselbe Ladung, die eine Quelle doppelt meldet).
+* **Folgeladung:** beginnt der eine Vorgang erst NACH dem Ende des anderen,
+  mit einem Start-SoC mindestens so hoch wie dessen End-SoC, und steigt der
+  SoC dabei, ist das eine neue Ladung - auch zwischen verschiedenen Quellen.
+  Ein Poller, der dieselbe Ladung nur zu spaet sieht, sieht danach keinen
+  steigenden SoC mehr.
+
 **Was ergaenzt wird** (Rangfolge je Feld, siehe Analyse vom 26.10.2026):
 
 * Leere Felder werden immer gefuellt - auch an bestaetigten oder von Hand
@@ -102,12 +117,61 @@ def naive_local(when: datetime | None) -> datetime | None:
     return when.astimezone().replace(tzinfo=None)
 
 
-def _matches(existing: models.ChargingSession, start: datetime, end: datetime | None) -> bool:
+def _follows(first_end, first_soc_end, second_start, second_soc_start, second_soc_end) -> bool:
+    """True, wenn der zweite Vorgang eine eigene Ladung NACH dem ersten ist."""
+    if None in (first_end, first_soc_end, second_start, second_soc_start, second_soc_end):
+        return False
+    return (
+        second_start >= first_end
+        and second_soc_start >= first_soc_end
+        and second_soc_end > second_soc_start
+    )
+
+
+def _matches(
+    existing: models.ChargingSession,
+    start: datetime,
+    end: datetime | None,
+    *,
+    soc_start: int | None = None,
+    soc_end: int | None = None,
+    source: str | None = None,
+    external_id: str | None = None,
+) -> bool:
+    """Gehoeren `existing` und der Zeitraum `start`-`end` zur selben Ladung?
+
+    `soc_*`, `source` (siehe `source_key`) und `external_id` beschreiben den
+    zweiten Vorgang; ohne sie gilt allein die zeitliche Regel.
+    """
+    same_source_other_id = (
+        source is not None
+        and source_key(existing) == source
+        and existing.external_session_id != external_id
+    )
     if existing.end_time is None or end is None:
+        if same_source_other_id:
+            return False
         return abs(existing.start_time - start) <= START_WINDOW
+    if same_source_other_id:
+        # Ohne Spiel: zwei Ladungen derselben Quelle duerfen direkt
+        # aneinanderstossen.
+        return existing.start_time < end and start < existing.end_time
+    if _follows(existing.end_time, existing.soc_end, start, soc_start, soc_end):
+        return False
+    if _follows(end, soc_end, existing.start_time, existing.soc_start, existing.soc_end):
+        return False
     return (
         existing.start_time <= end + OVERLAP_TOLERANCE
         and start <= existing.end_time + OVERLAP_TOLERANCE
+    )
+
+
+def same_charge(a: models.ChargingSession, b: models.ChargingSession) -> bool:
+    """`_matches` fuer zwei gespeicherte Vorgaenge (Datenqualitaet)."""
+    return _matches(
+        a, b.start_time, b.end_time,
+        soc_start=b.soc_start, soc_end=b.soc_end,
+        source=source_key(b), external_id=b.external_session_id,
     )
 
 
@@ -117,8 +181,17 @@ def find_match(
     vehicle_id: str,
     start_time: datetime,
     end_time: datetime | None,
+    *,
+    soc_start: int | None = None,
+    soc_end: int | None = None,
+    source: str | None = None,
+    external_id: str | None = None,
 ) -> models.ChargingSession | None:
-    """Vorhandener Vorgang desselben Fahrzeugs, zu dem dieser Zeitraum passt."""
+    """Vorhandener Vorgang desselben Fahrzeugs, zu dem dieser Zeitraum passt.
+
+    Die Schluesselwort-Argumente beschreiben den neuen Vorgang (siehe
+    `_matches`); ohne sie zaehlt nur die Zeit.
+    """
     start = naive_local(start_time)
     end = naive_local(end_time)
     candidates = (
@@ -131,7 +204,13 @@ def find_match(
         )
         .all()
     )
-    matching = [c for c in candidates if _matches(c, start, end)]
+    matching = [
+        c for c in candidates
+        if _matches(
+            c, start, end,
+            soc_start=soc_start, soc_end=soc_end, source=source, external_id=external_id,
+        )
+    ]
     if not matching:
         return None
     return min(matching, key=lambda c: abs(c.start_time - start))
@@ -305,7 +384,11 @@ def merge_or_none(
     `incoming` neu angelegt werden soll.
     """
     match = find_match(
-        db, incoming.user_id, incoming.vehicle_id, incoming.start_time, incoming.end_time
+        db, incoming.user_id, incoming.vehicle_id, incoming.start_time, incoming.end_time,
+        soc_start=incoming.soc_start,
+        soc_end=incoming.soc_end,
+        source=source_key(incoming),
+        external_id=incoming.external_session_id,
     )
     if match is None:
         return None, []
