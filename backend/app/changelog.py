@@ -5,6 +5,15 @@ lesen direkt aus dieser Liste, kein separater Build-Schritt noetig."""
 
 CHANGELOG = [
     {
+        "version": "0.60.2",
+        "date": "2026-12-17",
+        "title": "VW-Datenportal: Anmeldung nach dem Umzug repariert",
+        "changes": [
+            "Behoben: Die Anmeldung am VW-Datenportal scheiterte seit dem Umzug des Portals mit „Cookie access_token fehlt“, es kamen keine neuen Datensätze mehr an. Der Server meldet sich jetzt mit der neuen Portaladresse an (wie HA_VAG-EU-Data-Act, CarConnectivity und evcc).",
+            "Scheitert die Anmeldung trotzdem an derselben Stelle, nennt die Meldung jetzt, wohin das Portal stattdessen weitergeleitet hat.",
+        ],
+    },
+    {
         "version": "0.60.1",
         "date": "2026-12-14",
         "title": "Zwei Ladungen kurz nacheinander bleiben zwei",
