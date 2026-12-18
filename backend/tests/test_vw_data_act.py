@@ -223,9 +223,11 @@ class FakePortal(httpx.BaseTransport):
         self.list_status = 200
         self.expire_session_once = False
         self.logins = 0
-        #: Wie seit dem Umzug im November 2026: der Identity-Dienst leitet an
-        #: die registrierte ALTE Adresse, die per 301 auf die neue umleitet.
-        self.callback_via_legacy = True
+        #: redirect_uri der letzten Anmeldung. Der Identity-Dienst leitet den
+        #: Code dorthin; das Portal tauscht ihn nur ein (und setzt das Cookie),
+        #: wenn sie auf seine EIGENE Adresse zeigt - so erklaert sich der
+        #: Fehler "Cookie access_token fehlt" nach dem Umzug (Dezember 2026).
+        self.redirect_uri = ""
 
     # Hilfen fuer die Tests
     def add(self, name: str, created: datetime, payload: dict | None):
@@ -252,8 +254,10 @@ class FakePortal(httpx.BaseTransport):
         return httpx.Response(404)
 
     def _identity(self, request, path):
-        client_id = urllib.parse.parse_qs(request.url.query.decode()).get("client_id", ["?"])[0]
+        query = urllib.parse.parse_qs(request.url.query.decode())
+        client_id = query.get("client_id", ["?"])[0]
         if path == "/oidc/v1/authorize":
+            self.redirect_uri = query.get("redirect_uri", [""])[0]
             return httpx.Response(
                 302, headers={"Location": f"{IDENTITY}/signin-service/v1/{client_id}/login?relayState=relay-1"}
             )
@@ -288,12 +292,15 @@ class FakePortal(httpx.BaseTransport):
         if path.startswith("/signin-service/v1/x/terms-and-conditions"):
             return httpx.Response(200, html="<html>AGB</html>")
         if path == "/oidc/v1/oauth/client/callback":
-            base = LEGACY_PORTAL if self.callback_via_legacy else PORTAL
+            base = self.redirect_uri.rsplit("/", 1)[0]
             return httpx.Response(302, headers={"Location": f"{base}/services/callbacklogin?code=abc"})
         return httpx.Response(404)
 
     def _portal(self, request, path):
         if path == "/services/callbacklogin":
+            if self.redirect_uri != PORTAL + "/login":
+                # Code fuer eine fremde redirect_uri: kein Eintausch, kein Cookie.
+                return httpx.Response(302, headers={"Location": f"{PORTAL}/de/de/error.html"})
             self.logins += 1
             return httpx.Response(
                 302,
@@ -364,26 +371,26 @@ def test_login_flow_uses_brand_client_and_stops_at_callback(portal):
     assert client.list_vehicles() == [{"vin": VIN, "nickname": "Tavascan"}]
 
 
-def test_login_follows_the_old_portal_address_to_the_new_one(portal):
+def test_login_uses_the_new_portal_address_as_redirect_uri(portal):
     client = _client()
     client.login()
     authorize = next(r for r in portal.requests if r.url.path == "/oidc/v1/authorize")
     params = urllib.parse.parse_qs(authorize.url.query.decode())
-    assert params["redirect_uri"] == [LEGACY_PORTAL + "/login"]
+    assert params["redirect_uri"] == [PORTAL + "/login"]
     callbacks = [r.url.host for r in portal.requests if r.url.path == "/services/callbacklogin"]
-    assert callbacks == ["eu-data-act.drivesomethinggreater.com", "eu-data-act.vwgroup-datahub.com"]
+    assert callbacks == ["eu-data-act.vwgroup-datahub.com"]
     assert portal.logins == 1
     assert client.get_identifier(VIN) == "req-1"
-    # Abrufe gehen direkt an die neue Adresse.
     api = [r for r in portal.requests if "/proxy_api/" in r.url.path]
     assert api and all(r.url.host == "eu-data-act.vwgroup-datahub.com" for r in api)
 
 
-def test_login_directly_on_the_new_address_also_works(portal):
-    portal.callback_via_legacy = False
-    client = _client()
-    client.login()
-    assert client.logged_in and portal.logins == 1
+def test_old_redirect_uri_fails_with_a_diagnosable_message(portal, monkeypatch):
+    # So scheiterte 0.56.2 bis 0.60.1: Code ueber die alte Adresse, kein Cookie.
+    monkeypatch.setattr(vw_data_act, "OIDC_REDIRECT_URI", LEGACY_PORTAL + "/login")
+    with pytest.raises(vw_data_act.DataActAuthError, match=r"access_token fehlt, HTTP 302, weiter nach "
+                       r"eu-data-act\.vwgroup-datahub\.com/de/de/error\.html"):
+        _client().login()
 
 
 def test_redirected_api_call_is_reported_as_such(portal, monkeypatch):

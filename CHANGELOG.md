@@ -6,6 +6,14 @@ auch in der App sichtbar – auf den Versions-Badge im Header klicken.
 Format angelehnt an [Keep a Changelog](https://keepachangelog.com/), Versionen
 folgen [Semantic Versioning](https://semver.org/).
 
+## [0.60.2] — 2026-12-17
+
+### Fixed
+- VW-Datenportal: OIDC-`redirect_uri` zeigt jetzt auf die neue Portaladresse (`eu-data-act.vwgroup-datahub.com/login`) statt auf die alte. Mit der alten kam der Code zwar über die 301-Umleitung am neuen Callback an, das Portal eröffnete aber keine Sitzung („Cookie access_token fehlt“, seit 16.11.2026 keine Daten). HA_VAG-EU-Data-Act ≥ 0.6.54, CarConnectivity-connector-vw-eu-data-act und evcc nutzen ebenfalls die neue Adresse.
+
+### Changed
+- Fehlt das Cookie nach dem Callback, nennt die Meldung HTTP-Status und Ziel der Weiterleitung (ohne Query).
+
 ## [0.60.1] — 2026-12-14
 
 ### Fixed

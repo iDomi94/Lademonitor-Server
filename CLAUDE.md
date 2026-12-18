@@ -2948,11 +2948,18 @@ Ladeauftrag (`RbcStateReportForStopChargingJob`), siehe `REPORT_COPY_KEYS`.
 **Umzug des Portals (v0.56.2):** Mitte November 2026 zog das Portal nach
 `eu-data-act.vwgroup-datahub.com`; die alte Adresse leitet alles per 301 um,
 API-Pfade auf `/euda-b2u/...` (404). `BASE_URL` ist die neue Adresse, die
-OIDC-`redirect_uri` bleibt bewusst auf der alten (dort sind die Clients
-registriert, wie in hass-vw-eu-data-act 0.3.4); der Login folgt ueber beide
-Hosts und haelt erst am Callback an, der nicht nur weiterleitet. Kommt bei
-einem Abruf eine Umleitung, meldet `_get()` das statt "kein JSON". Gegen das
-echte Portal hier nicht pruefbar (Netz gesperrt).
+OIDC-`redirect_uri` blieb zunaechst auf der alten (wie in hass-vw-eu-data-act
+0.3.4); der Login folgt ueber beide Hosts und haelt erst am Callback an, der
+nicht nur weiterleitet. Kommt bei einem Abruf eine Umleitung, meldet `_get()`
+das statt "kein JSON". Gegen das echte Portal hier nicht pruefbar (Netz
+gesperrt). **Seit v0.60.2 zeigt die `redirect_uri` auf die NEUE Adresse:** mit
+der alten scheiterte jede Anmeldung mit "Cookie access_token fehlt" (Meldung
+des Nutzers 17.12.2026, letzte Daten 16.11.) - der Code kam ueber die 301 zwar
+am neuen Callback an, eine Sitzung entstand aber nicht. HA_VAG-EU-Data-Act ab
+0.6.54, CarConnectivity-connector-vw-eu-data-act und evcc nehmen ebenfalls die
+neue. Der Mechanismus (Code-Eintausch mit nicht passender redirect_uri) ist
+gefolgert, nicht am echten Portal beobachtet; die Fehlermeldung nennt deshalb
+jetzt Status und Ziel der Weiterleitung des Callbacks.
 
 **Sonstiges:** Einschalten wird mit 422 abgelehnt, wenn fuer das Fahrzeug
 MyŠkoda oder BMW CarData aktiv ist. E-Mail, Passwort, FIN und Rohdaten

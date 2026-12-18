@@ -75,9 +75,8 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://eu-data-act.vwgroup-datahub.com"
 #: Alte Adresse des Portals (bis Mitte November 2026). Sie leitet jede Anfrage
 #: per 301 auf BASE_URL um - fuer die API ist das nutzlos (die Umleitung landet
-#: auf einem anderen Pfad, der 404 liefert), im Login laeuft die Kette aber
-#: weiterhin ueber sie, weil die OIDC-Clients mit ihrer redirect_uri
-#: registriert sind.
+#: auf einem anderen Pfad, der 404 liefert). Im Login bleibt sie erlaubt,
+#: falls eine Weiterleitung noch ueber sie laeuft.
 LEGACY_BASE_URL = "https://eu-data-act.drivesomethinggreater.com"
 IDENTITY_BASE = "https://identity.vwgroup.io"
 PORTAL_HOST = urlparse(BASE_URL).netloc
@@ -95,10 +94,14 @@ MAX_LOGIN_REDIRECTS = 10
 
 OIDC_AUTHORIZE_URL = IDENTITY_BASE + "/oidc/v1/authorize"
 OIDC_SCOPE = "openid cars profile"
-#: Bewusst noch die ALTE Adresse: bei ihr sind die Clients registriert (so
-#: auch hass-vw-eu-data-act 0.3.4); das alte Portal leitet den Code an das
-#: neue weiter, das danach `/services/callbacklogin` aufruft.
-OIDC_REDIRECT_URI = LEGACY_BASE_URL + "/login"
+#: Die NEUE Adresse. Bis 0.60.1 stand hier die alte (wie in
+#: hass-vw-eu-data-act 0.3.4) - dann kam der Code zwar ueber die Umleitung
+#: beim neuen Portal an, das tauscht ihn aber mit seiner eigenen redirect_uri
+#: ein, und ohne Uebereinstimmung gibt es kein Cookie `access_token`
+#: (Fehlermeldung seit dem Umzug, Dezember 2026). HA_VAG-EU-Data-Act ab
+#: 0.6.54, CarConnectivity-connector-vw-eu-data-act und evcc nehmen ebenfalls
+#: die neue Adresse.
+OIDC_REDIRECT_URI = BASE_URL + "/login"
 
 VEHICLES_PATH = "/proxy_api/consent/me/vehicles"
 METADATA_PATH = "/proxy_api/euda-apim/datarequest/vehicles/{vin}/metadata/partial"
@@ -479,9 +482,16 @@ class DataActClient:
             if resp.status_code >= 400:
                 raise DataActAuthError(f"Das Portal hat die Anmeldung abgelehnt (HTTP {resp.status_code}).")
             if "access_token" not in resp.cookies and "access_token" not in self._http.cookies:
+                # Wohin der Callback stattdessen weiterleitet (ohne Query, die
+                # kann Kennungen tragen), hilft bei der naechsten Aenderung.
+                location = resp.headers.get("Location")
+                hint = ""
+                if location:
+                    target = urlparse(urljoin(landing, location))
+                    hint = f", weiter nach {target.netloc}{target.path}"
                 raise DataActAuthError(
                     "Das Portal hat nach der Anmeldung keine Sitzung eroeffnet "
-                    "(Cookie access_token fehlt)."
+                    f"(Cookie access_token fehlt, HTTP {resp.status_code}{hint})."
                 )
             return
 
