@@ -6,6 +6,14 @@ auch in der App sichtbar – auf den Versions-Badge im Header klicken.
 Format angelehnt an [Keep a Changelog](https://keepachangelog.com/), Versionen
 folgen [Semantic Versioning](https://semver.org/).
 
+## [0.60.3] — 2026-12-18
+
+### Fixed
+- VW-Datenportal: Der Login beginnt jetzt wie der Anmeldeknopf des Portals bei `/services/redirect/authentication` (mit Referer) und nimmt die Authorize-URL aus dessen `redirect.html`-Weiterleitung. VW zieht Marken auf `group.identity.vwgroup.io` um (Dezember 2026: Audi, Škoda, Bentley); dort prüft der Callback das Cookie `login_nonce` aus diesem Start, mit selbst gebauter URL gab es keine Sitzung (Callback leitete nach `/content/euda/de/de/login.html`, „Cookie access_token fehlt“). Antwortet das Servlet nicht brauchbar, bleibt es bei der klassischen URL. Wie HA_VAG-EU-Data-Act 0.7.0 (#98).
+
+### Added
+- VW-Datenportal: Anmeldung über die Auth0-Seite des neuen Identity-Dienstes (`/u/login`, E-Mail und Passwort in einem Schritt), Fehlercodes der Seite in der Meldung, und Überspringen der neueren Marketing-Frage (`/v2/login/ui/marketing-consent/skip`, ohne Zustimmung, mehrere hintereinander).
+
 ## [0.60.2] — 2026-12-17
 
 ### Fixed

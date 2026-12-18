@@ -41,7 +41,10 @@ Es gibt KEINE offizielle Entwickler-Schnittstelle. Der Login ist das
 nachgebaute Verhalten eines Browsers gegen `identity.vwgroup.io` (OIDC,
 E-Mail und Passwort, Formularfelder `hmac`/`_csrf`/`relayState` teils aus dem
 HTML, teils aus einem JS-Objekt `templateModel`). Aendert VW die Seite, bricht
-er - die Fehlermeldung sagt das dann ausdruecklich. VW hat die
+er - die Fehlermeldung sagt das dann ausdruecklich. Seit Dezember 2026 zieht VW
+Marken auf `group.identity.vwgroup.io` (Auth0-Seite `/u/login`) um; der Login
+beginnt deshalb wie der Anmeldeknopf beim Portal-Servlet, das die passende
+Authorize-URL und ein Nonce-Cookie liefert. VW hat die
 Community-Clients im Oktober 2026 gebeten, sich mit einem Produkt-User-Agent
 auszuweisen, keinen Abruf der Portal-Startseite vorzuschalten und nach dem
 Callback (`/services/callbacklogin`) keine weitere Seite zu laden - daran
@@ -83,6 +86,15 @@ PORTAL_HOST = urlparse(BASE_URL).netloc
 LEGACY_PORTAL_HOST = urlparse(LEGACY_BASE_URL).netloc
 PORTAL_HOSTS = frozenset({PORTAL_HOST, LEGACY_PORTAL_HOST})
 IDENTITY_HOST = urlparse(IDENTITY_BASE).netloc
+#: VW zieht die Marken nach und nach auf einen zweiten Identity-Dienst um
+#: (Dezember 2026: Audi, Škoda, Bentley). Dort startet das Portal den Login
+#: selbst mit einer Nonce (Cookie `login_nonce`), die sein Callback prueft -
+#: eine selbst gebaute Authorize-URL meldet zwar an, bekommt aber keine
+#: Sitzung. Deshalb beginnt der Login seit 0.60.3 ueber AUTH_START_PATH.
+GROUP_IDENTITY_HOST = "group.identity.vwgroup.io"
+IDENTITY_HOSTS = frozenset({IDENTITY_HOST, GROUP_IDENTITY_HOST})
+#: Servlet hinter dem Anmeldeknopf des Portals; antwortet ohne Referer mit 500.
+AUTH_START_PATH = "/services/redirect/authentication"
 
 CALLBACK_LOGIN_PATH = "/services/callbacklogin"
 MARKETING_CALLBACK_PATHS = (
@@ -91,6 +103,8 @@ MARKETING_CALLBACK_PATHS = (
 )
 LOGIN_REDIRECT_STATUSES = frozenset({301, 302, 303})
 MAX_LOGIN_REDIRECTS = 10
+#: Optionale Marketing-Fragen, die hintereinander kommen duerfen.
+MAX_CONSENT_PAGES = 5
 
 OIDC_AUTHORIZE_URL = IDENTITY_BASE + "/oidc/v1/authorize"
 OIDC_SCOPE = "openid cars profile"
@@ -211,7 +225,22 @@ def _extract_template_model(html: str) -> dict:
     idx = html.find("templateModel")
     if idx == -1:
         return {}
-    brace = html.find("{", idx)
+    return _json_object_at(html, html.find("{", idx))
+
+
+def _extract_idk_data(html: str) -> dict:
+    """`window._IDK = { Data: {...} }` der neueren Identity-Seiten (v2)."""
+    idx = html.find("_IDK")
+    if idx == -1:
+        return {}
+    m = re.compile(r"""["']?Data["']?\s*:\s*\{""").search(html, idx)
+    if not m:
+        return {}
+    return _json_object_at(html, m.end() - 1)
+
+
+def _json_object_at(html: str, brace: int) -> dict:
+    """Das JSON-Objekt, dessen oeffnende Klammer bei `brace` steht."""
     if brace == -1:
         return {}
     depth = 0
@@ -257,7 +286,42 @@ def _login_error(html: str) -> str | None:
     err = model.get("error") or model.get("errorCode")
     if isinstance(err, dict):
         return err.get("text") or err.get("errorCode") or str(err)
-    return str(err) if err else None
+    if err:
+        return str(err)
+    # Die Auth0-Seite (neuer Identity-Dienst) kodiert Fehler als Attribut.
+    m = re.search(r'data-error-code=["\']([^"\']+)["\']', html)
+    if not m:
+        return None
+    code = m.group(1).strip()
+    if code in {"wrong-email-or-password", "wrong-email-credentials", "wrong-credentials"}:
+        return "Anmeldung fehlgeschlagen - E-Mail-Adresse und Passwort pruefen."
+    return code.replace("-", " ") if code else None
+
+
+def _is_auth0_login(url: str, fields: dict[str, str]) -> bool:
+    """Auth0-Anmeldeseite (`/u/login`): E-Mail und Passwort auf EINER Seite,
+    Feld `state` statt `hmac`/`_csrf`. So meldet der neue Identity-Dienst an."""
+    if "/u/login" in urlparse(url).path:
+        return True
+    return "username" in fields and "password" in fields and "state" in fields and "hmac" not in fields
+
+
+def _authorize_url_from_redirect(location: str) -> str | None:
+    """Authorize-URL aus der Antwort des Portal-Servlets.
+
+    Das Servlet zeigt auf `redirect.html?redirect=<Authorize-URL>` (eine Seite,
+    die nur per JavaScript weiterleitet); eine direkte Weiterleitung zum
+    Identity-Dienst zaehlt auch. Alles ausser https auf einem bekannten
+    Identity-Host wird verworfen.
+    """
+    parsed = urlparse(location)
+    target = location
+    if parsed.netloc.lower() in PORTAL_HOSTS:
+        target = (parse_qs(parsed.query).get("redirect") or [""])[0]
+    t = urlparse(target)
+    if t.scheme != "https" or t.netloc.lower() not in IDENTITY_HOSTS:
+        return None
+    return target
 
 
 def _is_portal_callback(url: str) -> bool:
@@ -287,17 +351,49 @@ def _marketing_consent_callback(url: str) -> str | None:
     Nur ein https-Callback auf dem Identity-Host mit bekanntem Pfad zaehlt.
     """
     parsed = urlparse(url)
-    if parsed.netloc.lower() != IDENTITY_HOST or "/consent/marketing/" not in parsed.path:
+    if parsed.netloc.lower() not in IDENTITY_HOSTS or "/consent/marketing/" not in parsed.path:
         return None
     callback = (parse_qs(parsed.query).get("callback") or [""])[0]
     target = urlparse(callback)
     if (
         target.scheme != "https"
-        or target.netloc.lower() != IDENTITY_HOST
+        or target.netloc.lower() not in IDENTITY_HOSTS
         or target.path not in MARKETING_CALLBACK_PATHS
     ):
         return None
     return target._replace(query=urlencode(parse_qsl(target.query, keep_blank_values=True))).geturl()
+
+
+def _marketing_consent_v2_skip(url: str, html: str = "") -> tuple[str, dict[str, str]] | None:
+    """Neuere Marketing-Frage (`/v2/login/ui/marketing-consent`): Ziel und
+    Felder fuer "Jetzt nicht" (`.../skip`), wie die Seite selbst sie schickt -
+    nichts angehakt. None, wenn `url` nicht diese Seite ist."""
+    parsed = urlparse(url)
+    path = parsed.path.rstrip("/")
+    if "/login/ui/marketing-consent" not in path or path.endswith(("/skip", "/accept")):
+        return None
+    if parsed.scheme != "https" or parsed.netloc.lower() not in IDENTITY_HOSTS:
+        return None
+    qs = parse_qs(parsed.query)
+    page = _extract_idk_data(html) if html else {}
+    relay = page.get("relayStateToken") or (qs.get("relayState") or [""])[0]
+    state = page.get("state") or (qs.get("state") or [""])[0]
+    if not relay or not state:
+        return None
+    fields: dict[str, str] = {"relayState": relay, "state": state}
+    for key in ("mdKey", "mdLanguage"):
+        if isinstance(page.get(key), str):
+            fields[key] = page[key]
+    # Wie die Seite ohne Haken: optionale Kanaele false, an die
+    # Grundvereinbarung gebundene true, unbenutzte not_used.
+    for channel in page.get("channels") or ():
+        if not isinstance(channel, dict) or not channel.get("channelId"):
+            continue
+        kind = channel.get("channelType")
+        value = "not_used" if kind == "NOT_USED" else "true" if kind == "BOUND_TO_BASIC_AGREEMENT" else "false"
+        fields[f"channel{channel['channelId']}"] = value
+    skip_url = parsed._replace(path=f"{path}/skip", query="", fragment="").geturl()
+    return skip_url, fields
 
 
 def _accept_language(country: str, language: str) -> str:
@@ -371,6 +467,9 @@ class DataActClient:
         self._email = email
         self._password = password
         self._client_id = resolved.client_id
+        self._brand_key = resolved.key
+        self._country = country.lower()
+        self._language = language.lower()
         self._state = f"{country.lower()}__{language.lower()}__{resolved.key}"
         self._http = httpx.Client(
             transport=transport or TRANSPORT or httpx.HTTPTransport(retries=2),
@@ -409,12 +508,41 @@ class DataActClient:
         }
         return f"{OIDC_AUTHORIZE_URL}?{urlencode(params)}"
 
+    def _portal_authorize_url(self) -> str | None:
+        """Authorize-URL vom Portal holen, wie sein Anmeldeknopf.
+
+        Das Portal entscheidet je Marke, welcher Identity-Dienst anmeldet, und
+        setzt dabei das Cookie `login_nonce`, das sein Callback prueft (beim
+        neuen Identity-Dienst Pflicht). None, wenn das Servlet nicht mit einer
+        brauchbaren Weiterleitung antwortet - dann die selbst gebaute URL.
+        """
+        query = urlencode({"brand": self._brand_key, "method": "login"})
+        referer = f"{BASE_URL}/{self._country}/{self._language}/login.html"
+        resp = self._http.get(
+            f"{BASE_URL}{AUTH_START_PATH}?{query}",
+            headers={"Referer": referer},
+            follow_redirects=False,
+        )
+        location = resp.headers.get("Location")
+        if resp.status_code not in LOGIN_REDIRECT_STATUSES or not location:
+            logger.info("VW-Login: Portal-Start antwortete HTTP %s, nehme die klassische Adresse",
+                        resp.status_code)
+            return None
+        url = _authorize_url_from_redirect(urljoin(BASE_URL, location))
+        if url is None:
+            logger.info("VW-Login: Portal-Start leitete an unbekanntes Ziel, nehme die klassische Adresse")
+        return url
+
     def _do_login(self) -> None:
-        # 1. Direkt beim Identity-Dienst beginnen (das Portal-Servlet dafuer
-        #    antwortet Nicht-Browsern mit 500).
-        resp = self._http.get(self._authorize_url(), follow_redirects=True)
+        # 1. Ueber das Portal beginnen (Nonce fuer den neuen Identity-Dienst),
+        #    notfalls direkt beim klassischen Identity-Dienst.
+        authorize_url = self._portal_authorize_url() or self._authorize_url()
+        resp = self._http.get(authorize_url, follow_redirects=True)
         signin_url = str(resp.url)
         fields, action = _login_fields(resp.text)
+        if _is_auth0_login(signin_url, fields):
+            self._do_auth0_login(signin_url, fields)
+            return
         if "hmac" not in fields or "_csrf" not in fields:
             raise DataActAuthError(
                 "Die Anmeldeseite von VW sah anders aus als erwartet (Formular nicht gefunden) - "
@@ -451,6 +579,23 @@ class DataActClient:
         )
         self._finish_login(self._follow_login_redirects(resp))
 
+    def _do_auth0_login(self, signin_url: str, fields: dict[str, str]) -> None:
+        """Auth0 (`/u/login`): E-Mail und Passwort in EINEM Schritt, an die
+        Seitenadresse MIT `?state=` (Auth0 erwartet ihn dort und im Formular)."""
+        if "state" not in fields:
+            raise DataActAuthError(
+                "Die Anmeldeseite von VW sah anders aus als erwartet (Formular nicht gefunden) - "
+                "vermutlich hat VW den Login geaendert."
+            )
+        fields = dict(fields)
+        fields["username"] = self._email
+        fields["password"] = self._password
+        fields.setdefault("action", "default")
+        resp = self._http.post(
+            signin_url, data=fields, headers={"Referer": signin_url}, follow_redirects=False
+        )
+        self._finish_login(self._follow_login_redirects(resp))
+
     def _follow_login_redirects(self, resp: httpx.Response) -> httpx.Response:
         """Weiterleitungen bis zum Portal-Callback, nach VWs eigener Vorgabe:
         hoechstens 10 Spruenge, nur https auf Identity- oder Portal-Host (alt
@@ -464,7 +609,7 @@ class DataActClient:
                 return resp
             target = urljoin(str(resp.url), location)
             parsed = urlparse(target)
-            if parsed.scheme != "https" or parsed.netloc.lower() not in (IDENTITY_HOST, *PORTAL_HOSTS):
+            if parsed.scheme != "https" or parsed.netloc.lower() not in (*IDENTITY_HOSTS, *PORTAL_HOSTS):
                 raise DataActAuthError(
                     f"Die Anmeldung leitete an eine unerwartete Adresse weiter "
                     f"({parsed.scheme}://{parsed.netloc})."
@@ -476,7 +621,7 @@ class DataActClient:
             resp = self._http.get(target, headers={"Referer": str(resp.url)}, follow_redirects=False)
         raise DataActAuthError(f"Die Anmeldung brauchte mehr als {MAX_LOGIN_REDIRECTS} Weiterleitungen.")
 
-    def _finish_login(self, resp: httpx.Response) -> None:
+    def _finish_login(self, resp: httpx.Response, consent_pages: tuple[str, ...] = ()) -> None:
         landing = str(resp.url)
         if _is_portal_callback(landing):
             if resp.status_code >= 400:
@@ -493,6 +638,31 @@ class DataActClient:
                     "Das Portal hat nach der Anmeldung keine Sitzung eroeffnet "
                     f"(Cookie access_token fehlt, HTTP {resp.status_code}{hint})."
                 )
+            return
+
+        # Neuere Marketing-Frage (eine Seite, die per POST uebersprungen wird),
+        # auch mehrere hintereinander. Es wird nichts zugestimmt.
+        skip = _marketing_consent_v2_skip(landing, resp.text) if resp.status_code < 400 else None
+        if skip is not None:
+            skip_url, skip_fields = skip
+            page_key = skip_fields.get("mdKey") or landing
+            if page_key in consent_pages or len(consent_pages) >= MAX_CONSENT_PAGES:
+                raise DataActAuthError(
+                    "VW stellt diesem Konto Marketing-Fragen, die sich nicht ueberspringen lassen. "
+                    f"Einmal im Browser unter {BASE_URL} anmelden und sie beantworten "
+                    "(\"Jetzt nicht\" reicht)."
+                )
+            logger.info("VW-Login: optionale Marketing-Frage uebersprungen (ohne Zustimmung)")
+            skipped = self._http.post(
+                skip_url, data=skip_fields, headers={"Referer": landing}, follow_redirects=False
+            )
+            if skipped.status_code >= 500:
+                raise DataActAuthError(
+                    "VW stellt diesem Konto Zustimmungsfragen und liess sie nicht ueberspringen "
+                    f"(HTTP {skipped.status_code}). Einmal im Browser unter {BASE_URL} anmelden "
+                    "und sie beantworten (\"Jetzt nicht\" reicht)."
+                )
+            self._finish_login(self._follow_login_redirects(skipped), (*consent_pages, page_key))
             return
 
         if resp.status_code >= 400:
@@ -518,8 +688,10 @@ class DataActClient:
                 + f". Einmal im Browser unter {BASE_URL} anmelden und sie beantworten."
             )
 
-        if "signin-service" in landing or "/error" in landing:
-            raise DataActAuthError("Anmeldung fehlgeschlagen - E-Mail-Adresse und Passwort pruefen.")
+        if "signin-service" in landing or "/u/login" in landing or "/error" in landing:
+            raise DataActAuthError(
+                _login_error(resp.text) or "Anmeldung fehlgeschlagen - E-Mail-Adresse und Passwort pruefen."
+            )
         ended = urlparse(landing)
         raise DataActAuthError(
             f"Die Anmeldung endete an unerwarteter Stelle ({ended.scheme}://{ended.netloc}{ended.path}) "

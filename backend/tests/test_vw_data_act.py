@@ -22,6 +22,7 @@ from conftest import create_vehicle, register
 
 VIN = "VSSZZZK1ZRP012345"
 IDENTITY = "https://identity.vwgroup.io"
+GROUP_IDENTITY = "https://group.identity.vwgroup.io"
 PORTAL = "https://eu-data-act.vwgroup-datahub.com"
 LEGACY_PORTAL = "https://eu-data-act.drivesomethinggreater.com"
 EMAIL = "fahrer@example.org"
@@ -204,6 +205,27 @@ SIGNIN_PAGE = """<html><body>
 <input type="email" name="email">
 </form></body></html>"""
 
+AUTH0_PAGE = """<html><body>
+<form method="POST" data-form-primary="true">
+<input type="hidden" name="state" value="auth0-state">
+<input name="username" value="">
+<input name="password" type="password" value="">
+<button type="submit" name="action" value="default">Weiter</button>
+</form></body></html>"""
+
+AUTH0_WRONG_PAGE = """<html><body>
+<span data-error-code="wrong-email-or-password">Falsch</span>
+<form method="POST"><input type="hidden" name="state" value="auth0-state">
+<input name="username"><input name="password"></form></body></html>"""
+
+MARKETING_V2_PAGE = """<html><head><script>
+window._IDK = { Data: {"page":"marketingConsent","mdKey":"md-1","mdLanguage":"de",
+"relayStateToken":"relay-v2","state":"auth0-state",
+"channels":[{"channelId":"1","channelType":"OPTIONAL"},
+{"channelId":"2","channelType":"BOUND_TO_BASIC_AGREEMENT"},
+{"channelId":"3","channelType":"NOT_USED"}]} };
+</script></head><body></body></html>"""
+
 PASSWORD_PAGE = """<html><head><script>
 window._IDK = { templateModel: {"hmac":"hmac-2","relayState":"relay-2",
 "emailPasswordForm":{"email":"%s"},"postAction":"login/authenticate"},
@@ -228,6 +250,13 @@ class FakePortal(httpx.BaseTransport):
         #: wenn sie auf seine EIGENE Adresse zeigt - so erklaert sich der
         #: Fehler "Cookie access_token fehlt" nach dem Umzug (Dezember 2026).
         self.redirect_uri = ""
+        #: Was das Servlet hinter dem Anmeldeknopf tut: "classic" (leitet zum
+        #: klassischen Identity-Dienst), "group" (neuer Identity-Dienst mit
+        #: Nonce-Cookie, so seit Dezember 2026 fuer Skoda/Audi/Bentley) oder
+        #: "broken" (HTTP 500, wie frueher fuer Nicht-Browser).
+        self.start = "classic"
+        self.nonce_required = False
+        self.skipped_consent: dict | None = None
 
     # Hilfen fuer die Tests
     def add(self, name: str, created: datetime, payload: dict | None):
@@ -242,6 +271,8 @@ class FakePortal(httpx.BaseTransport):
         path = url.path
         if host == "identity.vwgroup.io":
             return self._identity(request, path)
+        if host == "group.identity.vwgroup.io":
+            return self._group_identity(request, path)
         if host == "eu-data-act.vwgroup-datahub.com":
             return self._portal(request, path)
         if host == "eu-data-act.drivesomethinggreater.com":
@@ -296,8 +327,68 @@ class FakePortal(httpx.BaseTransport):
             return httpx.Response(302, headers={"Location": f"{base}/services/callbacklogin?code=abc"})
         return httpx.Response(404)
 
+    def _login_start(self, request):
+        query = urllib.parse.parse_qs(request.url.query.decode())
+        if self.start == "broken" or not request.headers.get("referer", "").endswith("/de/de/login.html"):
+            return httpx.Response(500)
+        assert query["method"] == ["login"]
+        brand = vw_data_act.BRANDS[query["brand"][0]]
+        params = {
+            "client_id": brand.client_id,
+            "response_type": "code",
+            "scope": "openid cars profile",
+            "state": f"de__de__{brand.key}",
+            "redirect_uri": PORTAL + "/login",
+        }
+        if self.start == "group":
+            self.nonce_required = True
+            authorize = f"{GROUP_IDENTITY}/authorize?" + urllib.parse.urlencode({**params, "nonce": "n-1"})
+        else:
+            authorize = f"{IDENTITY}/oidc/v1/authorize?" + urllib.parse.urlencode(params)
+        return httpx.Response(
+            302,
+            headers={
+                "Location": f"{PORTAL}/content/euda/de/de/redirect.html?"
+                + urllib.parse.urlencode({"redirect": authorize}),
+                "Set-Cookie": "login_nonce=n-1; Path=/; Secure; HttpOnly",
+            },
+        )
+
+    def _group_identity(self, request, path):
+        query = urllib.parse.parse_qs(request.url.query.decode())
+        if path == "/authorize":
+            self.redirect_uri = query.get("redirect_uri", [""])[0]
+            return httpx.Response(302, headers={"Location": "/u/login?state=auth0-state"})
+        if path == "/u/login" and request.method == "GET":
+            return httpx.Response(200, html=AUTH0_PAGE)
+        if path == "/u/login" and request.method == "POST":
+            assert query["state"] == ["auth0-state"], "Auth0 erwartet state auch in der Adresse"
+            form = dict(urllib.parse.parse_qsl(request.content.decode()))
+            assert form["state"] == "auth0-state" and form["action"] == "default"
+            if form.get("username") != EMAIL or form.get("password") != self.password:
+                return httpx.Response(400, html=AUTH0_WRONG_PAGE)
+            if self.after_login == "marketing":
+                return httpx.Response(302, headers={
+                    "Location": "/v2/login/ui/marketing-consent?relayState=relay-v2&state=auth0-state"})
+            return httpx.Response(302, headers={"Location": "/authorize/resume?state=auth0-state"})
+        if path == "/v2/login/ui/marketing-consent" and request.method == "GET":
+            return httpx.Response(200, html=MARKETING_V2_PAGE)
+        if path == "/v2/login/ui/marketing-consent/skip" and request.method == "POST":
+            self.skipped_consent = dict(urllib.parse.parse_qsl(request.content.decode()))
+            return httpx.Response(302, headers={"Location": "/authorize/resume?state=auth0-state"})
+        if path == "/authorize/resume":
+            base = self.redirect_uri.rsplit("/", 1)[0]
+            return httpx.Response(302, headers={"Location": f"{base}/services/callbacklogin?code=g-1"})
+        return httpx.Response(404)
+
     def _portal(self, request, path):
+        if path == vw_data_act.AUTH_START_PATH:
+            return self._login_start(request)
         if path == "/services/callbacklogin":
+            if self.nonce_required and "login_nonce=n-1" not in request.headers.get("cookie", ""):
+                # Echter Fall Dezember 2026 (Skoda): ohne Nonce zurueck zur
+                # Anmeldeseite, kein Cookie.
+                return httpx.Response(302, headers={"Location": f"{PORTAL}/content/euda/de/de/login.html"})
             if self.redirect_uri != PORTAL + "/login":
                 # Code fuer eine fremde redirect_uri: kein Eintausch, kein Cookie.
                 return httpx.Response(302, headers={"Location": f"{PORTAL}/de/de/error.html"})
@@ -363,11 +454,13 @@ def test_login_flow_uses_brand_client_and_stops_at_callback(portal):
     params = urllib.parse.parse_qs(authorize.url.query.decode())
     assert params["client_id"] == [vw_data_act.BRANDS["CUPRA"].client_id]
     assert params["state"] == ["de__de__CUPRA"]
-    assert params["prompt"] == ["login"]
     assert authorize.headers["user-agent"].startswith("lademonitor-server/")
     assert authorize.headers["accept-language"].startswith("de-DE")
-    # Keine Portal-Startseite vorab.
-    assert portal.requests[0].url.host == "identity.vwgroup.io"
+    # Begonnen wird beim Servlet hinter dem Anmeldeknopf, keine CMS-Seite.
+    first = portal.requests[0]
+    assert first.url.path == vw_data_act.AUTH_START_PATH
+    assert first.headers["referer"] == PORTAL + "/de/de/login.html"
+    assert not any(r.url.path.endswith(".html") for r in portal.requests)
     assert client.list_vehicles() == [{"vin": VIN, "nickname": "Tavascan"}]
 
 
@@ -388,6 +481,7 @@ def test_login_uses_the_new_portal_address_as_redirect_uri(portal):
 def test_old_redirect_uri_fails_with_a_diagnosable_message(portal, monkeypatch):
     # So scheiterte 0.56.2 bis 0.60.1: Code ueber die alte Adresse, kein Cookie.
     monkeypatch.setattr(vw_data_act, "OIDC_REDIRECT_URI", LEGACY_PORTAL + "/login")
+    portal.start = "broken"
     with pytest.raises(vw_data_act.DataActAuthError, match=r"access_token fehlt, HTTP 302, weiter nach "
                        r"eu-data-act\.vwgroup-datahub\.com/de/de/error\.html"):
         _client().login()
@@ -420,6 +514,80 @@ def test_marketing_consent_is_skipped_without_answering(portal):
     client.login()
     assert client.logged_in
     assert not any("consent/marketing" in r.url.path for r in portal.requests)
+
+
+def test_broken_login_start_falls_back_to_the_classic_address(portal):
+    portal.start = "broken"
+    client = _client()
+    client.login()
+    assert client.logged_in
+    authorize = next(r for r in portal.requests if r.url.path == "/oidc/v1/authorize")
+    params = urllib.parse.parse_qs(authorize.url.query.decode())
+    assert params["redirect_uri"] == [PORTAL + "/login"]
+    assert params["state"] == ["de__de__CUPRA"]
+    assert params["prompt"] == ["login"]
+
+
+def test_group_identity_login_uses_the_portal_nonce(portal):
+    # Skoda seit Dezember 2026: neuer Identity-Dienst, Auth0-Seite, und der
+    # Callback verlangt das Nonce-Cookie aus dem Portal-Start.
+    portal.start = "group"
+    client = vw_data_act.DataActClient(EMAIL, PASSWORD, brand="SKODA", country="de", language="de")
+    client.login()
+    assert client.logged_in
+    start = portal.requests[0]
+    assert urllib.parse.parse_qs(start.url.query.decode())["brand"] == ["SKODA"]
+    post = next(r for r in portal.requests if r.method == "POST")
+    assert post.url.host == "group.identity.vwgroup.io" and post.url.path == "/u/login"
+    form = dict(urllib.parse.parse_qsl(post.content.decode()))
+    assert form["username"] == EMAIL and form["password"] == PASSWORD
+    assert not any("signin-service" in r.url.path for r in portal.requests)
+    assert client.get_identifier(VIN) == "req-1"
+
+
+def test_group_identity_without_nonce_fails_like_the_real_portal(portal):
+    # Das ist der Fehler von 0.60.2: selbst gebaute URL, Callback ohne Nonce.
+    portal.start = "group"
+    client = vw_data_act.DataActClient(EMAIL, PASSWORD, brand="SKODA", country="de", language="de")
+    client._portal_authorize_url()  # Nonce-Pflicht des Portals einschalten
+    client._http.cookies.clear()
+    target = f"{GROUP_IDENTITY}/authorize?" + urllib.parse.urlencode({"redirect_uri": PORTAL + "/login"})
+    resp = client._http.get(target, follow_redirects=True)
+    fields, _ = vw_data_act._login_fields(resp.text)
+    with pytest.raises(vw_data_act.DataActAuthError, match=r"access_token fehlt, HTTP 302, weiter nach "
+                       r"eu-data-act\.vwgroup-datahub\.com/content/euda/de/de/login\.html"):
+        client._do_auth0_login(str(resp.url), fields)
+
+
+def test_group_identity_wrong_password_is_an_auth_error(portal):
+    portal.start = "group"
+    portal.password = "anders"
+    client = vw_data_act.DataActClient(EMAIL, PASSWORD, brand="SKODA", country="de", language="de")
+    with pytest.raises(vw_data_act.DataActAuthError, match="Passwort"):
+        client.login()
+
+
+def test_group_identity_marketing_question_is_skipped_without_consent(portal):
+    portal.start = "group"
+    portal.after_login = "marketing"
+    client = vw_data_act.DataActClient(EMAIL, PASSWORD, brand="SKODA", country="de", language="de")
+    client.login()
+    assert client.logged_in
+    assert portal.skipped_consent == {
+        "relayState": "relay-v2", "state": "auth0-state", "mdKey": "md-1", "mdLanguage": "de",
+        "channel1": "false", "channel2": "true", "channel3": "not_used",
+    }
+    assert not any(r.url.path.endswith("/accept") for r in portal.requests)
+
+
+def test_login_start_redirect_is_only_followed_to_known_identity_hosts():
+    page = f"{PORTAL}/content/euda/de/de/redirect.html?redirect="
+    good = f"{GROUP_IDENTITY}/authorize?client_id=x"
+    assert vw_data_act._authorize_url_from_redirect(page + urllib.parse.quote(good, safe="")) == good
+    assert vw_data_act._authorize_url_from_redirect(good) == good
+    assert vw_data_act._authorize_url_from_redirect(page + urllib.parse.quote("https://evil.test/", safe="")) is None
+    assert vw_data_act._authorize_url_from_redirect("http://group.identity.vwgroup.io/authorize") is None
+    assert vw_data_act._authorize_url_from_redirect(f"{PORTAL}/x/redirect.html") is None
 
 
 def test_expired_session_logs_in_again_once(portal):
