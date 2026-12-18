@@ -5,6 +5,15 @@ lesen direkt aus dieser Liste, kein separater Build-Schritt noetig."""
 
 CHANGELOG = [
     {
+        "version": "0.60.3",
+        "date": "2026-12-18",
+        "title": "VW-Datenportal: Anmeldung für Škoda, Audi und Bentley",
+        "changes": [
+            "Behoben: Bei Škoda (und Audi, Bentley) scheiterte die Anmeldung am VW-Datenportal weiter mit „Cookie access_token fehlt“, während sie bei Volkswagen wieder klappte. VW stellt diese Marken auf einen neuen Anmeldedienst um, und das Portal verlangt dafür, dass die Anmeldung über seinen eigenen Anmeldeknopf beginnt. Der Server macht das jetzt genauso und kann sich auch auf der neuen Anmeldeseite anmelden.",
+            "Fragt der neue Anmeldedienst nach Werbeeinwilligungen, überspringt der Server sie wie bisher, ohne zuzustimmen.",
+        ],
+    },
+    {
         "version": "0.60.2",
         "date": "2026-12-17",
         "title": "VW-Datenportal: Anmeldung nach dem Umzug repariert",

@@ -2961,6 +2961,24 @@ neue. Der Mechanismus (Code-Eintausch mit nicht passender redirect_uri) ist
 gefolgert, nicht am echten Portal beobachtet; die Fehlermeldung nennt deshalb
 jetzt Status und Ziel der Weiterleitung des Callbacks.
 
+**Neuer Identity-Dienst (v0.60.3):** nach 0.60.2 klappte der Login beim
+VW-Konto (ID.3), beim Škoda-Konto nicht (Callback leitete ohne Cookie nach
+`/content/euda/de/de/login.html`). VW zieht die Marken nach und nach auf
+`group.identity.vwgroup.io` um (Dezember 2026 laut HA_VAG-EU-Data-Act #98:
+Audi, Škoda, Bentley); dort startet das Portal den Login mit einer Nonce
+(Cookie `login_nonce`), die sein Callback prueft. Der Login beginnt deshalb
+wie der Anmeldeknopf beim Servlet `/services/redirect/authentication?brand=
+<MARKE>&method=login` (Referer `<BASE_URL>/<land>/<sprache>/login.html`,
+sonst 500) und nimmt die Authorize-URL aus dessen `redirect.html?redirect=`
+- nur https auf einem der beiden Identity-Hosts; sonst die selbst gebaute
+klassische URL. Der neue Dienst meldet ueber Auth0 an (`/u/login`, E-Mail und
+Passwort in EINEM POST an die Seitenadresse mit `?state=`); die neuere
+Marketing-Frage (`/v2/login/ui/marketing-consent`) wird per POST auf
+`.../skip` mit den Werten der Seite ohne Haken uebersprungen. Das Servlet ist
+der Anmeldeknopf, keine CMS-Seite - VWs Bitte, keine Portalseiten zu laden,
+bleibt eingehalten. Nachgebaut nach HA_VAG 0.7.0, nicht am echten Portal
+geprueft.
+
 **Sonstiges:** Einschalten wird mit 422 abgelehnt, wenn fuer das Fahrzeug
 MyŠkoda oder BMW CarData aktiv ist. E-Mail, Passwort, FIN und Rohdaten
 verschluesselt (`database.py`-Listen), Passwort nie in der Antwort
