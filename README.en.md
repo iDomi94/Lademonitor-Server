@@ -15,7 +15,7 @@ via TestFlight: [testflight.apple.com/join/NMbyFTEK](https://testflight.apple.co
 ## Features
 
 - **Home Assistant**: [Lademonitor-HA](https://github.com/iDomi94/Lademonitor-HA)
-  (HACS integration) pulls statistics sensors (cost/consumption/km) into HA
+  (integration from the Home Assistant Marketplace) pulls statistics sensors (cost/consumption/km) into HA
   and pushes automatically detected charging sessions via a service instead
   of manual `rest_command` token handling – considerably simpler than the
   raw API route below. For HA OS/Supervised there is additionally
@@ -160,7 +160,7 @@ API documentation (Swagger) is available at `/docs`.
 
 > **Recommendation:** Instead of the raw API below, use the
 > [Lademonitor-HA](https://github.com/iDomi94/Lademonitor-HA) integration
-> (via HACS) – it handles login/token management and ships ready-made
+> (via the Home Assistant Marketplace) – it handles login/token management and ships ready-made
 > services for the automatic push, including a complete example automation
 > in its README.
 
